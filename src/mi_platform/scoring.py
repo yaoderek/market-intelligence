@@ -10,8 +10,18 @@ from mi_platform.models import (
 )
 
 
-SPECULATIVE_TAGS = {"speculative", "quantum", "space", "robotics", "nuclear", "private-markets"}
+SPECULATIVE_TAGS = {
+    "speculative",
+    "quantum",
+    "space",
+    "robotics",
+    "nuclear",
+    "private-markets",
+}
 CORE_TAGS = {"mega-cap", "etf", "core"}
+EVIDENCE_SOURCE_THRESHOLD = 2
+SOURCE_QUALITY_WARNING_THRESHOLD = 40
+MISSING_PENALTY_WARNING_THRESHOLD = 30
 
 
 def _clamp(value: float, low: int = 0, high: int = 100) -> int:
@@ -21,6 +31,18 @@ def _clamp(value: float, low: int = 0, high: int = 100) -> int:
 def _sources_for(candidate: CandidateIdea, sources: list[SourceItem]) -> list[SourceItem]:
     ids = set(candidate.source_item_ids)
     return [source for source in sources if source.id in ids]
+
+
+def _current_weight(holding: Holding | None) -> float:
+    return holding.portfolio_weight if holding and holding.portfolio_weight is not None else 0.0
+
+
+def _evidence_lines(candidate: CandidateIdea, sources: list[SourceItem]) -> list[str]:
+    relevant = _sources_for(candidate, sources)
+    return [
+        f"{item.source_type.value.upper()} from {item.publisher}: {item.title}"
+        for item in relevant[:3]
+    ]
 
 
 def score_candidate(
@@ -40,8 +62,10 @@ def score_candidate(
     has_social = any(source.source_type is SourceType.SOCIAL for source in relevant_sources)
     has_company = any(source.source_type is SourceType.COMPANY for source in relevant_sources)
     tags = set(candidate.themes)
-    current_weight = holding.portfolio_weight if holding and holding.portfolio_weight is not None else 0
-    gain_loss = holding.unrealized_gain_loss if holding and holding.unrealized_gain_loss is not None else 0
+    current_weight = _current_weight(holding)
+    gain_loss = (
+        holding.unrealized_gain_loss if holding and holding.unrealized_gain_loss is not None else 0
+    )
 
     medium_term = 70 if tags & {"ai", "semis", "cloud", "mega-cap"} else 55
     short_term = 60 if gain_loss >= 0 else 45
@@ -85,10 +109,18 @@ def recommend_action(
     candidate: CandidateIdea,
     holding: Holding | None,
     score: ScoreBreakdown,
+    sources: list[SourceItem],
     capital_plan: CapitalPlan,
     committee_review_id: str,
 ) -> Recommendation:
-    current_weight = holding.portfolio_weight if holding else 0.0
+    current_weight = _current_weight(holding)
+    relevant_sources = _sources_for(candidate, sources)
+    evidence_lines = _evidence_lines(candidate, sources)
+    evidence_is_thin = (
+        len(relevant_sources) < EVIDENCE_SOURCE_THRESHOLD
+        or score.source_quality < SOURCE_QUALITY_WARNING_THRESHOLD
+        or score.missing_evidence_penalty > MISSING_PENALTY_WARNING_THRESHOLD
+    )
     tags = set(candidate.themes)
     cap = (
         capital_plan.max_speculative_position_weight
@@ -96,25 +128,61 @@ def recommend_action(
         else capital_plan.max_single_position_weight
     )
 
-    if score.total_score >= 70 and current_weight < cap:
+    if evidence_is_thin:
+        action = Action.WATCH
+        target_weight = current_weight
+        staged_entry = "Wait for additional evidence before changing allocation."
+    elif score.total_score >= 70 and current_weight < cap:
         action = Action.ADD
         target_weight = min(cap, max(current_weight + 2.5, 5.0))
+        staged_entry = (
+            "Buy in two equal tranches: one now and one after the next major catalyst."
+        )
     elif score.total_score < 42:
         action = Action.SELL
         target_weight = 0.0
+        staged_entry = "No staged buy. Revisit after new evidence or catalyst."
     elif score.total_score < 52 or current_weight > cap:
         action = Action.TRIM
         target_weight = min(current_weight, cap)
+        staged_entry = "No staged buy. Revisit after new evidence or catalyst."
     else:
         action = Action.HOLD
         target_weight = min(current_weight, cap)
+        staged_entry = "No staged buy. Revisit after new evidence or catalyst."
 
-    suggested_dollar_move = round(((target_weight or 0) - (current_weight or 0)) / 100 * capital_plan.deployable_total, 2)
-    source_ids = candidate.source_item_ids[:3]
-    staged_entry = (
-        "Buy in two equal tranches: one now and one after the next major catalyst."
-        if action in {Action.BUY, Action.ADD}
-        else "No staged buy. Revisit after new evidence or catalyst."
+    suggested_dollar_move = round(
+        ((target_weight or 0) - (current_weight or 0))
+        / 100
+        * capital_plan.deployable_total,
+        2,
+    )
+
+    evidence_line = (
+        " | ".join(evidence_lines) if evidence_lines else "No matching evidence sources found."
+    )
+    weak_scores = sorted(
+        {
+            "speculative_risk": score.speculative_risk,
+            "concentration_risk": score.concentration_risk,
+            "source_quality": score.source_quality,
+            "novelty": score.novelty,
+            "valuation_sanity": score.valuation_sanity,
+            "portfolio_fit": score.portfolio_fit,
+            "catalyst_strength": score.catalyst_strength,
+        }.items(),
+        key=lambda item: item[1],
+    )[:2]
+    weak_points = ", ".join(f"{label}={value}/100" for label, value in weak_scores)
+
+    evidence_statement = (
+        "Evidence is sufficient for active sizing."
+        if not evidence_is_thin
+        else "Evidence is insufficient; recommending WATCH until more sources are available."
+    )
+    counter = (
+        f"Main weakness: {weak_points}. "
+        f"Missing-evidence penalty is {score.missing_evidence_penalty}/100."
     )
 
     return Recommendation(
@@ -124,15 +192,21 @@ def recommend_action(
         conviction=score.total_score,
         current_weight=current_weight,
         target_weight=round(target_weight, 2),
-        suggested_dollar_move=suggested_dollar_move,
+        suggested_dollar_move=0.0 if action is Action.WATCH else suggested_dollar_move,
         staged_entry_plan=staged_entry,
-        main_reason=f"Score {score.total_score}/100 with portfolio fit {score.portfolio_fit}/100.",
-        main_risk=f"Speculative risk {score.speculative_risk}/100 and concentration risk {score.concentration_risk}/100.",
-        best_counterargument=(
-            f"Speculation is {score.speculative_risk}/100 and concentration risk is "
-            f"{score.concentration_risk}/100; execution risk may improve only slowly."
+        main_reason=(
+            f"Score {score.total_score}/100 with portfolio fit {score.portfolio_fit}/100. "
+            f"{evidence_statement} Evidence: {evidence_line}"
         ),
+        main_risk=(
+            f"Speculative risk {score.speculative_risk}/100 and concentration risk "
+            f"{score.concentration_risk}/100."
+        ),
+        best_counterargument=(
+            f"{counter} "
+            f"{('Evidence still thin.' if evidence_is_thin else 'Execution risk remains.') }"
+        ).strip(),
         catalyst_window="3-12 months, with 2-8 week entry timing review.",
-        source_item_ids=source_ids,
+        source_item_ids=[item.id for item in relevant_sources[:3]],
         committee_review_id=committee_review_id,
     )

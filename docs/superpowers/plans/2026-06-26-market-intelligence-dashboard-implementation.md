@@ -1140,7 +1140,7 @@ git commit -m "feat: collect traceable public source items"
 
 **Interfaces:**
 - Consumes: `CandidateIdea`, `Holding`, `CapitalPlan`, `SourceItem`.
-- Produces: `score_candidate(...) -> ScoreBreakdown`, `recommend_action(...) -> Recommendation`.
+- Produces: `score_candidate(...) -> ScoreBreakdown`, `recommend_action(..., sources: list[SourceItem], ...) -> Recommendation`.
 
 - [ ] **Step 1: Write failing scoring tests**
 
@@ -1173,7 +1173,14 @@ def test_recommendation_respects_speculative_cap() -> None:
     candidate = next(item for item in candidates if item.ticker == "SERV")
     score = score_candidate(candidate, serv, source_items)
 
-    recommendation = recommend_action(candidate, serv, score, default_capital_plan(), "review-serv")
+    recommendation = recommend_action(
+        candidate,
+        serv,
+        score,
+        source_items,
+        default_capital_plan(),
+        "review-serv",
+    )
 
     assert recommendation.action in {Action.HOLD, Action.TRIM, Action.SELL, Action.WATCH}
     assert recommendation.target_weight <= 8.0
@@ -1186,7 +1193,14 @@ def test_recommendation_can_add_high_quality_core_holding() -> None:
     candidate = next(item for item in candidates if item.ticker == "NVDA")
     score = score_candidate(candidate, nvda, source_items)
 
-    recommendation = recommend_action(candidate, nvda, score, default_capital_plan(), "review-nvda")
+    recommendation = recommend_action(
+        candidate,
+        nvda,
+        score,
+        source_items,
+        default_capital_plan(),
+        "review-nvda",
+    )
 
     assert recommendation.action in {Action.ADD, Action.HOLD}
     assert recommendation.conviction >= 50
@@ -1283,6 +1297,7 @@ def recommend_action(
     candidate: CandidateIdea,
     holding: Holding | None,
     score: ScoreBreakdown,
+    sources: list[SourceItem],
     capital_plan: CapitalPlan,
     committee_review_id: str,
 ) -> Recommendation:
@@ -1626,7 +1641,14 @@ class BriefGenerator:
             review = self.committee_client.review(candidate, score, sources)
             reviews.append(review)
             recommendations.append(
-                recommend_action(candidate, holding, score, self.capital_plan, review.id)
+                recommend_action(
+                    candidate,
+                    holding,
+                    score,
+                    sources,
+                    self.capital_plan,
+                    review.id,
+                )
             )
 
         self.store.save_committee_reviews(reviews)
