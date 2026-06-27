@@ -10,8 +10,13 @@
 
 ## Global Constraints
 
-- Current investable assets are roughly `$16k` in stocks and about `$3k` liquid cash.
-- The user expects to receive about `$20k` more to invest.
+- Original rough estimate: current investable assets are roughly `$16k` in stocks and about `$3k` liquid cash; expected incoming capital about `$20k`.
+- Screenshot-seeded source-of-truth baseline:
+  - Visible holdings current value (all captured rows): `$13,073.27`.
+  - Money market cash: `$3,006.53`.
+  - Total screenshot account value (holdings + cash): `$16,079.80`.
+  - Incoming capital expectation: about `$20,000`.
+- Portfolio row weights in the screenshot currently sum to `81.76%`, which is approximately consistent with the cash row around `18.70%` when recomputed from the visible total (`16,079.80`).
 - The system should require minimal ongoing work from the user.
 - V1 should use free or low-cost data sources first.
 - The platform should be backend-first, with durable data contracts and reproducible brief artifacts.
@@ -683,6 +688,20 @@ def test_seed_and_default_data_have_stable_timestamps() -> None:
     assert plan_a.created_at == seed_updated_at
     assert plan_a.updated_at == seed_updated_at
     assert plan_a == plan_b
+
+
+def test_seed_baseline_totals_match_screenshot_account_value() -> None:
+    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    snapshot = portfolio_snapshot(holdings)
+    plan = default_capital_plan()
+    total_account_value = snapshot.known_current_value + plan.cash_available
+    holdings_weight_pct = round(sum((holding.portfolio_weight or 0) for holding in holdings), 2)
+    cash_weight_pct = round((plan.cash_available / total_account_value) * 100, 2)
+
+    assert round(total_account_value, 2) == 16079.8
+    assert holdings_weight_pct == 81.76
+    assert 18.6 <= cash_weight_pct <= 18.8
+    assert abs((holdings_weight_pct + cash_weight_pct) - 100.0) <= 0.5
 
 
 def test_portfolio_snapshot_empty_holdings_safe() -> None:

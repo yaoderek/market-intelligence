@@ -11,8 +11,13 @@ The first version focuses on a weekly decision brief with suggested allocation m
 
 ## User Profile And Constraints
 
-- Current investable assets are roughly `$16k` in stocks and about `$3k` liquid cash.
-- The user expects to receive about `$20k` more to invest.
+- Original rough estimate: current investable assets are roughly `$16k` in stocks and about `$3k` liquid cash; expected incoming capital about `$20k`.
+- Screenshot-seeded source-of-truth baseline:
+  - Visible holdings current value (all captured rows): `$13,073.27`.
+  - Money market cash: `$3,006.53`.
+  - Total screenshot account value (holdings + cash): `$16,079.80`.
+  - Incoming capital expectation: about `$20,000`.
+- Portfolio row weights in the screenshot currently sum to `81.76%`, which is approximately consistent with the cash row around `18.70%` when recomputed from the visible total (`16,079.80`).
 - The user often buys based on articles, Hacker News, product interest, or general belief in a company or theme.
 - The user does little fundamental research today and wants the platform to add that missing discipline.
 - The user is comfortable with aggressive investing and concentration, but does not want obviously weak or poorly researched trades.
@@ -392,4 +397,3 @@ V1 is successful if:
 - The allocator respects aggressive but bounded guardrails.
 - Brief artifacts are saved durably and can be inspected later.
 - The user only needs to update holdings manually when they materially change.
-

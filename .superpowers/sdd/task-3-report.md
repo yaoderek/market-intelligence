@@ -21,3 +21,12 @@
   - Added tests `test_seed_and_default_data_have_stable_timestamps` and `test_portfolio_snapshot_empty_holdings_safe` to validate repeatability and empty-safe behavior.
   - Updated Task 3 snippets in `.superpowers/sdd/task-3-brief.md` and `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md` to match the deterministic/empty-safe behavior.
   - Verification after final fix: `pytest tests/test_portfolio.py -v` passes `5 passed` in `.venv311`.
+- Reconciliation update (screenshot baseline):
+  - Clarified in design/plan/brief docs that screenshot seed is source-of-truth:
+    - Holdings current value: `$13,073.27`.
+    - Cash: `$3,006.53`.
+    - Total visible account value: `$16,079.80`.
+    - Incoming capital expectation: `$20,000`.
+    - Screenshot row weights sum to `81.76%`, with cash around `18.70%` (rounded independently).
+  - Added `test_seed_baseline_totals_match_screenshot_account_value` asserting total account value and approximate weight consistency.
+  - Re-ran focused suite: `pytest tests/test_portfolio.py -v` passes `6 passed` in `.venv311`.
