@@ -1095,152 +1095,42 @@ git commit -m "feat: persist market intelligence artifacts"
 **Interfaces:**
 - Consumes: `Holding`, `SourceItem`, `CandidateIdea`.
 - Produces: `collect_sources(holdings: list[Holding]) -> tuple[list[SourceItem], list[CandidateIdea]]`.
+- Produces all portfolio candidates plus:
+  - one adjacent-theme candidate (`TSM`) and
+  - one outside-radar candidate (`outside-radar-ipo-calendar`, `ticker="IPO-RADAR"`).
 
-- [ ] **Step 1: Write failing source tests**
+- [ ] **Step 1: Write source tests**
 
-Create `tests/test_sources.py`:
+Create `tests/test_sources.py` and test that:
+- all source URLs are HTTPS and not Google search URLs;
+- `SourceType` coverage includes `COMPANY`, `SOCIAL`, and `MARKET`;
+- candidate origins include `PORTFOLIO`, `ADJACENT_THEME`, and `OUTSIDE_RADAR`;
+- source metadata includes `summary` and `relevance_reason`;
+- source URLs include SEC filing, Yahoo quote, and Algolia API endpoints.
 
-```python
-from pathlib import Path
+- [ ] **Step 2: Implement source collector**
 
-from mi_platform.models import CandidateOrigin, SourceType
-from mi_platform.portfolio import load_seed_holdings
-from mi_platform.sources import collect_sources
+Create `src/mi_platform/sources.py` with deterministic, low-cost public artifacts:
+- `company_source`: SEC filing index page (`www.sec.gov/cgi-bin/browse-edgar?...`)
+- `social_source`: Algolia API endpoint marked as community-signal query
+- `market_source`: Yahoo quote page
+- `collect_sources`: returns one `CandidateIdea` per portfolio holding plus:
+  - adjacent-theme candidate `TSM`,
+  - outside-radar candidate `outside-radar-ipo-calendar` with `ticker="IPO-RADAR"`.
 
-
-def test_collect_sources_creates_traceable_items() -> None:
-    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))[:2]
-
-    sources, candidates = collect_sources(holdings)
-
-    assert sources
-    assert all(source.url.startswith("https://") for source in sources)
-    assert {SourceType.COMPANY, SourceType.SOCIAL}.issubset({source.source_type for source in sources})
-    assert {candidate.origin for candidate in candidates} == {CandidateOrigin.PORTFOLIO}
-    assert candidates[0].source_item_ids
-
-
-def test_collect_sources_limits_noise_for_v1() -> None:
-    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
-
-    sources, candidates = collect_sources(holdings)
-
-    assert len(candidates) == 26
-    assert len(sources) <= 104
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run: `pytest tests/test_sources.py -v`
-
-Expected: FAIL with `ModuleNotFoundError: No module named 'mi_platform.sources'`.
-
-- [ ] **Step 3: Implement deterministic free/low-cost source collector**
-
-Create `src/mi_platform/sources.py`:
-
-```python
-from collections import defaultdict
-from urllib.parse import quote_plus
-
-from mi_platform.models import CandidateIdea, CandidateOrigin, Holding, SourceItem, SourceType
-
-
-def _source_id(ticker: str, source_type: SourceType, suffix: str) -> str:
-    return f"{ticker.lower()}-{source_type.value}-{suffix}"
-
-
-def company_source(holding: Holding) -> SourceItem:
-    query = quote_plus(f"{holding.company_name} investor relations")
-    return SourceItem(
-        id=_source_id(holding.ticker, SourceType.COMPANY, "ir-search"),
-        url=f"https://www.google.com/search?q={query}",
-        title=f"{holding.company_name} investor relations search",
-        publisher="Public web search",
-        tickers=[holding.ticker],
-        themes=holding.tags,
-        source_type=SourceType.COMPANY,
-        credibility_score=65,
-        novelty_score=25,
-        summary=f"Company-facing source trail for {holding.company_name}.",
-        relevance_reason="Grounds the thesis in company-provided material.",
-    )
-
-
-def social_source(holding: Holding) -> SourceItem:
-    query = quote_plus(f"{holding.ticker} {holding.company_name}")
-    return SourceItem(
-        id=_source_id(holding.ticker, SourceType.SOCIAL, "hn-search"),
-        url=f"https://hn.algolia.com/?q={query}",
-        title=f"Hacker News discussion search for {holding.ticker}",
-        publisher="Hacker News Algolia",
-        tickers=[holding.ticker],
-        themes=holding.tags,
-        source_type=SourceType.SOCIAL,
-        credibility_score=45,
-        novelty_score=65,
-        summary=f"Technical/operator community signal search for {holding.ticker}.",
-        relevance_reason="Surfaces non-mainstream technical or product attention.",
-    )
-
-
-def market_source(holding: Holding) -> SourceItem:
-    return SourceItem(
-        id=_source_id(holding.ticker, SourceType.MARKET, "quote"),
-        url=f"https://finance.yahoo.com/quote/{holding.ticker}",
-        title=f"{holding.ticker} public market quote",
-        publisher="Yahoo Finance",
-        tickers=[holding.ticker],
-        themes=holding.tags,
-        source_type=SourceType.MARKET,
-        credibility_score=60,
-        novelty_score=20,
-        summary=f"Public quote and market snapshot page for {holding.ticker}.",
-        relevance_reason="Provides price, market movement, and basic market context.",
-    )
-
-
-def collect_sources(holdings: list[Holding]) -> tuple[list[SourceItem], list[CandidateIdea]]:
-    sources: list[SourceItem] = []
-    source_ids_by_ticker: dict[str, list[str]] = defaultdict(list)
-
-    for holding in holdings:
-        for source in (company_source(holding), social_source(holding), market_source(holding)):
-            sources.append(source)
-            source_ids_by_ticker[holding.ticker].append(source.id)
-
-    candidates = [
-        CandidateIdea(
-            id=holding.ticker,
-            ticker=holding.ticker,
-            company_name=holding.company_name,
-            origin=CandidateOrigin.PORTFOLIO,
-            themes=holding.tags,
-            related_holdings=[],
-            source_item_ids=source_ids_by_ticker[holding.ticker],
-            freshness_score=55,
-            initial_score=50,
-            status="active",
-        )
-        for holding in holdings
-    ]
-    return sources, candidates
-```
-
-- [ ] **Step 4: Run tests**
+- [ ] **Step 3: Run tests**
 
 Run: `pytest tests/test_sources.py -v`
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
 git add src/mi_platform/sources.py tests/test_sources.py
 git commit -m "feat: collect traceable public source items"
 ```
 
----
 
 ### Task 6: Scoring And Allocation Guardrails
 
