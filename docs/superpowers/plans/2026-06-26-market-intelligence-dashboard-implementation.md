@@ -635,6 +635,7 @@ Create `tests/test_portfolio.py`:
 
 ```python
 from pathlib import Path
+from datetime import datetime, timezone
 
 from mi_platform.portfolio import default_capital_plan, load_seed_holdings, portfolio_snapshot
 
@@ -667,6 +668,29 @@ def test_portfolio_snapshot_totals_known_values() -> None:
     assert snapshot.known_current_value == 13073.27
     assert snapshot.largest_holding is not None
     assert snapshot.largest_holding.ticker == "MRVL"
+
+
+def test_seed_and_default_data_have_stable_timestamps() -> None:
+    first = load_seed_holdings(Path("data/portfolio_seed.json"))
+    second = load_seed_holdings(Path("data/portfolio_seed.json"))
+    plan_a = default_capital_plan()
+    plan_b = default_capital_plan()
+
+    seed_updated_at = datetime(2026, 6, 26, tzinfo=timezone.utc)
+
+    assert all(holding.updated_at == seed_updated_at for holding in first)
+    assert [holding.updated_at for holding in first] == [holding.updated_at for holding in second]
+    assert plan_a.created_at == seed_updated_at
+    assert plan_a.updated_at == seed_updated_at
+    assert plan_a == plan_b
+
+
+def test_portfolio_snapshot_empty_holdings_safe() -> None:
+    snapshot = portfolio_snapshot([])
+
+    assert snapshot.holding_count == 0
+    assert snapshot.known_current_value == 0
+    assert snapshot.largest_holding is None
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -714,12 +738,20 @@ Create `src/mi_platform/portfolio.py`:
 
 ```python
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from mi_platform.models import CapitalPlan, Holding, PortfolioSnapshot
 
+
+SEED_UPDATED_AT = datetime(2026, 6, 26, tzinfo=timezone.utc)
+
 def load_seed_holdings(path: Path) -> list[Holding]:
     payload = json.loads(path.read_text())
-    return [Holding.model_validate(item) for item in payload]
+    normalized_payload = [
+        {**item, "updated_at": SEED_UPDATED_AT} if "updated_at" not in item else item
+        for item in payload
+    ]
+    return [Holding.model_validate(item) for item in normalized_payload]
 
 
 def default_capital_plan() -> CapitalPlan:
@@ -732,13 +764,15 @@ def default_capital_plan() -> CapitalPlan:
         reserved_cash=0.0,
         max_single_position_weight=20.0,
         max_speculative_position_weight=8.0,
+        created_at=SEED_UPDATED_AT,
+        updated_at=SEED_UPDATED_AT,
     )
 
 
 def portfolio_snapshot(holdings: list[Holding]) -> PortfolioSnapshot:
     known_holdings = [holding for holding in holdings if holding.current_value is not None]
     known_current_value = round(sum(holding.current_value or 0 for holding in known_holdings), 2)
-    largest = max(known_holdings, key=lambda holding: holding.current_value or 0)
+    largest = max(known_holdings, key=lambda holding: holding.current_value or 0) if known_holdings else None
     return PortfolioSnapshot(
         holding_count=len(holdings),
         known_current_value=known_current_value,

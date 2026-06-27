@@ -13,3 +13,11 @@
 - Root cause confirmed by controller: `portfolio_snapshot()` is holdings-only and valid seeded totals equal `13073.27`.
 - Fix: changed `snapshot.known_current_value > 15000` to `snapshot.known_current_value == 13073.27` in `tests/test_portfolio.py`, `.superpowers/sdd/task-3-brief.md`, and `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md`.
 - Verification after fix: `pytest tests/test_portfolio.py -v` now passes 3/3 in `.venv311`.
+- Follow-up fix for reproducibility/safety:
+  - Added deterministic `SEED_UPDATED_AT = datetime(2026, 6, 26, tzinfo=timezone.utc)` in `src/mi_platform/portfolio.py`.
+  - `load_seed_holdings()` now injects `updated_at=SEED_UPDATED_AT` when missing before `Holding.model_validate(...)`.
+  - `default_capital_plan()` now sets both `created_at` and `updated_at` to `SEED_UPDATED_AT`.
+  - `portfolio_snapshot()` now sets `largest_holding=None` when no known-valued holdings exist.
+  - Added tests `test_seed_and_default_data_have_stable_timestamps` and `test_portfolio_snapshot_empty_holdings_safe` to validate repeatability and empty-safe behavior.
+  - Updated Task 3 snippets in `.superpowers/sdd/task-3-brief.md` and `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md` to match the deterministic/empty-safe behavior.
+  - Verification after final fix: `pytest tests/test_portfolio.py -v` passes `5 passed` in `.venv311`.
