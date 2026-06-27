@@ -38,6 +38,8 @@ Create this structure:
 
 ```text
 market-intelligence/
+  .env.example
+  .gitignore
   pyproject.toml
   README.md
   data/
@@ -92,6 +94,8 @@ Responsibility map:
 
 **Files:**
 - Create: `pyproject.toml`
+- Create: `.gitignore`
+- Create: `.env.example`
 - Create: `README.md`
 - Create: `src/mi_platform/__init__.py`
 - Create: `src/mi_platform/config.py`
@@ -127,6 +131,27 @@ Run: `pytest tests/test_config.py -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'mi_platform'`.
 
 - [ ] **Step 3: Add project metadata and settings implementation**
+
+Create `.gitignore`:
+
+```gitignore
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.env
+.env.*
+!.env.example
+data/runtime/
+```
+
+Create `.env.example`:
+
+```dotenv
+MI_USE_OPENAI_COMMITTEE=false
+MI_OPENAI_API_KEY=
+MI_OPENAI_MODEL=gpt-5.5
+```
 
 Create `pyproject.toml`:
 
@@ -253,7 +278,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add pyproject.toml README.md src/mi_platform/__init__.py src/mi_platform/config.py tests/test_config.py
+git add .gitignore .env.example pyproject.toml README.md src/mi_platform/__init__.py src/mi_platform/config.py tests/test_config.py
 git commit -m "feat: scaffold market intelligence backend"
 ```
 
@@ -2237,6 +2262,8 @@ Open `http://127.0.0.1:8000`.
 Click `Generate Brief` to create the latest weekly brief.
 
 ## Optional OpenAI Committee
+
+Store the real key in `.env` or your shell environment. Never commit `.env`.
 
 ```bash
 export MI_USE_OPENAI_COMMITTEE=true
