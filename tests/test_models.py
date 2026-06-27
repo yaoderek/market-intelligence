@@ -32,6 +32,7 @@ def test_holding_normalizes_ticker_and_tags() -> None:
 
 def test_recommendation_requires_supported_action() -> None:
     recommendation = Recommendation(
+        id="rec-nvda-1",
         ticker="NVDA",
         action=Action.ADD,
         conviction=82,

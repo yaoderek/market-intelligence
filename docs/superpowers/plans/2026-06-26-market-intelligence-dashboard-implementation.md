@@ -327,6 +327,7 @@ def test_holding_normalizes_ticker_and_tags() -> None:
 
 def test_recommendation_requires_supported_action() -> None:
     recommendation = Recommendation(
+        id="rec-nvda-1",
         ticker="NVDA",
         action=Action.ADD,
         conviction=82,
@@ -569,6 +570,7 @@ class CommitteeReview(BaseModel):
 class Recommendation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    id: str
     ticker: str
     action: Action
     conviction: int = Field(ge=0, le=100)
@@ -873,6 +875,7 @@ def test_store_round_trips_brief(tmp_path: Path) -> None:
         relevance_reason="Test source.",
     )
     recommendation = Recommendation(
+        id="rec-nvda-1",
         ticker="NVDA",
         action=Action.ADD,
         conviction=80,
@@ -910,7 +913,7 @@ def test_store_round_trips_brief(tmp_path: Path) -> None:
         source_item_ids=["source-1"],
         candidate_ids=["NVDA"],
         committee_review_ids=["review-1"],
-        recommendation_ids=["NVDA"],
+        recommendation_ids=["rec-nvda-1"],
         summary="Test brief.",
         status=BriefStatus.COMPLETE,
     )
@@ -976,7 +979,8 @@ class MarketStore:
                     created_at text not null
                 );
                 create table if not exists recommendations (
-                    ticker text primary key,
+                    id text primary key,
+                    ticker text not null,
                     payload text not null
                 );
                 create table if not exists weekly_briefs (
@@ -1028,14 +1032,16 @@ class MarketStore:
 
     def save_recommendations(self, recommendations: list[Recommendation]) -> None:
         with self.connect() as connection:
-            connection.executemany(
-                "insert or replace into recommendations (ticker, payload) values (?, ?)",
-                [(item.ticker, self._dump(item)) for item in recommendations],
+                connection.executemany(
+                "insert or replace into recommendations (id, ticker, payload) values (?, ?, ?)",
+                [(item.id, item.ticker, self._dump(item)) for item in recommendations],
             )
 
     def list_recommendations(self) -> list[Recommendation]:
         with self.connect() as connection:
-            rows = connection.execute("select payload from recommendations order by rowid").fetchall()
+            rows = connection.execute(
+                "select payload from recommendations order by ticker asc, id asc"
+            ).fetchall()
         return [self._load(Recommendation, row["payload"]) for row in rows]
 
     def save_weekly_brief(self, brief: WeeklyBrief) -> None:
@@ -1413,6 +1419,7 @@ def recommend_action(
     )
 
     return Recommendation(
+        id=f"rec-{candidate.ticker.lower()}-base",
         ticker=candidate.ticker,
         action=action,
         conviction=score.total_score,
@@ -1739,7 +1746,7 @@ class BriefGenerator:
             source_item_ids=[source.id for source in sources],
             candidate_ids=[candidate.id for candidate in candidates],
             committee_review_ids=[review.id for review in reviews],
-            recommendation_ids=[recommendation.ticker for recommendation in recommendations],
+            recommendation_ids=[recommendation.id for recommendation in recommendations],
             summary=(
                 f"Generated {len(recommendations)} recommendations across "
                 f"{len(self.holdings)} holdings. Action mix: {action_counts}."

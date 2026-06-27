@@ -47,7 +47,8 @@ class MarketStore:
                     created_at text not null
                 );
                 create table if not exists recommendations (
-                    ticker text primary key,
+                    id text primary key,
+                    ticker text not null,
                     payload text not null
                 );
                 create table if not exists weekly_briefs (
@@ -106,13 +107,15 @@ class MarketStore:
     def save_recommendations(self, recommendations: list[Recommendation]) -> None:
         with self.connect() as connection:
             connection.executemany(
-                "insert or replace into recommendations (ticker, payload) values (?, ?)",
-                [(item.ticker, self._dump(item)) for item in recommendations],
+                "insert or replace into recommendations (id, ticker, payload) values (?, ?, ?)",
+                [(item.id, item.ticker, self._dump(item)) for item in recommendations],
             )
 
     def list_recommendations(self) -> list[Recommendation]:
         with self.connect() as connection:
-            rows = connection.execute("select payload from recommendations order by rowid").fetchall()
+            rows = connection.execute(
+                "select payload from recommendations order by ticker asc, id asc"
+            ).fetchall()
         return [self._load(Recommendation, row["payload"]) for row in rows]
 
     def save_weekly_brief(self, brief: WeeklyBrief) -> None:

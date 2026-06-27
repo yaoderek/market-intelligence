@@ -18,3 +18,18 @@
   - Implementation matches the brief’s SQL schema and persist/load strategy (`model_dump_json` + JSON loads + `model_validate`).
   - No behavioral changes were made outside the new store/test files.
   - I did not run linting due `ruff` not being installed in `.venv311` (command unavailable), but tests are green and scope is narrow.
+
+## Follow-up fix (durability correction)
+
+- Updated `Recommendation` contract to include durable `id: str` while retaining `ticker`.
+- Updated store contract for recommendations:
+  - `recommendations` table now uses `id text primary key`.
+  - Added `ticker text not null` column for queryability.
+  - `save_recommendations()` now inserts by `id`, preserving multiple recommendations per ticker.
+  - `list_recommendations()` now orders deterministically by `ticker asc, id asc`.
+- Added a dedicated store test:
+  - `test_store_allows_multiple_recommendations_for_same_ticker` verifies two recommendations for `NVDA` with ids `rec-nvda-1` and `rec-nvda-2` both persist and list distinctly.
+- Updated `test_models.py`, `.superpowers/sdd/task-4-brief.md`, and `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md` to use explicit recommendation IDs (including brief `recommendation_ids` lists).
+- Re-verified:
+  - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `7 passed`.
+  - `source .venv311/bin/activate && pytest -q` → `14 passed`.

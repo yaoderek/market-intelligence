@@ -155,6 +155,7 @@ class CommitteeReview(BaseModel):
 class Recommendation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    id: str
     ticker: str
     action: Action
     conviction: int = Field(ge=0, le=100)
