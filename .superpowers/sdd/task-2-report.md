@@ -20,6 +20,11 @@ Completed. Implemented the domain model contracts and added focused tests for Ta
 - Updated `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md` and `.superpowers/sdd/task-2-brief.md` snippets to match stricter contracts.
 - Focused tests rerun with 4 tests passing.
 
+### Plan Audit Pass
+- Re-scanned all `Recommendation(...)` occurrences in `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md` and `.superpowers/sdd/task-*.md` to ensure every example includes `best_counterargument`.
+- Added missing `best_counterargument` in the scoring section (`Recommendation(...)` return path around line ~1362 in the plan).
+- Confirmed all `WeeklyBrief(...)` examples now use typed `PortfolioSnapshot` and `BriefStatus` (no dict-style `portfolio_snapshot`/`capital_plan_snapshot`, no raw `"complete"` status literals).
+
 ## Commit
 - `efe7b8d` — `feat: add market intelligence domain models`
 

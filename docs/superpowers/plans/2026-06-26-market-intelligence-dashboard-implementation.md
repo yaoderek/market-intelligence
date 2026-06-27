@@ -1369,6 +1369,10 @@ def recommend_action(
         staged_entry_plan=staged_entry,
         main_reason=f"Score {score.total_score}/100 with portfolio fit {score.portfolio_fit}/100.",
         main_risk=f"Speculative risk {score.speculative_risk}/100 and concentration risk {score.concentration_risk}/100.",
+        best_counterargument=(
+            f"Speculation is {score.speculative_risk}/100 and concentration risk is "
+            f"{score.concentration_risk}/100; execution risk may improve only slowly."
+        ),
         catalyst_window="3-12 months, with 2-8 week entry timing review.",
         source_item_ids=source_ids,
         committee_review_id=committee_review_id,
