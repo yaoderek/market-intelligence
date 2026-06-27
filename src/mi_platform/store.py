@@ -46,11 +46,6 @@ class MarketStore:
                     payload text not null,
                     created_at text not null
                 );
-                create table if not exists recommendations (
-                    id text primary key,
-                    ticker text not null,
-                    payload text not null
-                );
                 create table if not exists weekly_briefs (
                     id text primary key,
                     payload text not null,
@@ -58,6 +53,7 @@ class MarketStore:
                 );
                 """
             )
+            self._ensure_recommendations_table(connection)
 
     @staticmethod
     def _dump(model: BaseModel) -> str:
@@ -66,6 +62,57 @@ class MarketStore:
     @staticmethod
     def _load(model_type: type[ModelT], payload: str) -> ModelT:
         return model_type.model_validate(json.loads(payload))
+
+    def _ensure_recommendations_table(self, connection: sqlite3.Connection) -> None:
+        table_exists = connection.execute(
+            "select name from sqlite_master where type='table' and name='recommendations'"
+        ).fetchone()
+
+        if table_exists is None:
+            connection.execute(
+                """
+                create table recommendations (
+                    id text primary key,
+                    ticker text not null,
+                    payload text not null
+                );
+                """
+            )
+            return
+
+        columns = {
+            row["name"] for row in connection.execute("pragma table_info(recommendations)")
+        }
+        if "id" in columns:
+            return
+
+        connection.execute(
+            """
+            create table recommendations_new (
+                id text primary key,
+                ticker text not null,
+                payload text not null
+            )
+            """
+        )
+
+        old_rows = connection.execute("select ticker, payload from recommendations").fetchall()
+        for row in old_rows:
+            payload = json.loads(row["payload"])
+            payload["id"] = payload.get("id", f"rec-migrated-{row['ticker'].lower()}")
+            payload["ticker"] = payload.get("ticker", row["ticker"])
+            payload.setdefault(
+                "best_counterargument",
+                "Legacy payloads do not include a best counterargument.",
+            )
+            migrated = Recommendation.model_validate(payload)
+            connection.execute(
+                "insert into recommendations_new (id, ticker, payload) values (?, ?, ?)",
+                (migrated.id, migrated.ticker, self._dump(migrated)),
+            )
+
+        connection.execute("drop table recommendations")
+        connection.execute("alter table recommendations_new rename to recommendations")
 
     def save_holdings(self, holdings: list[Holding]) -> None:
         with self.connect() as connection:
@@ -76,7 +123,7 @@ class MarketStore:
 
     def list_holdings(self) -> list[Holding]:
         with self.connect() as connection:
-            rows = connection.execute("select payload from holdings order by rowid").fetchall()
+            rows = connection.execute("select payload from holdings order by ticker asc").fetchall()
         return [self._load(Holding, row["payload"]) for row in rows]
 
     def save_sources(self, sources: list[SourceItem]) -> None:

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import json
+
 from mi_platform.models import (
     Action,
     BriefStatus,
@@ -19,11 +21,12 @@ def test_store_round_trips_holdings(tmp_path: Path) -> None:
     store = MarketStore(tmp_path / "test.db")
     store.initialize()
     holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    expected_first_ticker = sorted([holding.ticker for holding in holdings])[0]
 
     store.save_holdings(holdings)
 
     assert len(store.list_holdings()) == 26
-    assert store.list_holdings()[0].ticker == "MRVL"
+    assert store.list_holdings()[0].ticker == expected_first_ticker
 
 
 def test_store_round_trips_brief(tmp_path: Path) -> None:
@@ -135,3 +138,66 @@ def test_store_allows_multiple_recommendations_for_same_ticker(tmp_path: Path) -
 
     assert len(listed) == 2
     assert [item.id for item in listed] == ["rec-nvda-1", "rec-nvda-2"]
+
+
+def test_store_migrates_legacy_recommendations_table(tmp_path: Path) -> None:
+    store = MarketStore(tmp_path / "test.db")
+    with store.connect() as connection:
+        connection.execute("create table recommendations (ticker text primary key, payload text not null)")
+        legacy_payload = json.dumps(
+            {
+                "ticker": "NVDA",
+                "action": "add",
+                "conviction": 80,
+                "current_weight": 5.42,
+                "target_weight": 8.0,
+                "suggested_dollar_move": 650,
+                "staged_entry_plan": "Buy in two equal tranches.",
+                "main_reason": "Strong AI infrastructure fit.",
+                "main_risk": "Valuation risk.",
+                "catalyst_window": "3-12 months",
+                "source_item_ids": ["source-1"],
+                "committee_review_id": "review-1",
+            }
+        )
+        connection.execute(
+            "insert into recommendations (ticker, payload) values (?, ?)",
+            ("NVDA", legacy_payload),
+        )
+
+    store.initialize()
+    migrated = store.list_recommendations()[0]
+
+    assert migrated.id == "rec-migrated-nvda"
+    assert migrated.ticker == "NVDA"
+    assert migrated.best_counterargument == "Legacy payloads do not include a best counterargument."
+    assert migrated.action.value == "add"
+
+
+def test_list_holdings_is_ordered_by_ticker(tmp_path: Path) -> None:
+    store = MarketStore(tmp_path / "test.db")
+    store.initialize()
+    store.save_holdings(
+        [
+            Holding(
+                ticker="MRVL",
+                company_name="Marvell",
+                asset_type="stock",
+                shares=10,
+            ),
+            Holding(
+                ticker="AAPL",
+                company_name="Apple",
+                asset_type="stock",
+                shares=5,
+            ),
+            Holding(
+                ticker="NVDA",
+                company_name="Nvidia",
+                asset_type="stock",
+                shares=4,
+            ),
+        ]
+    )
+
+    assert [holding.ticker for holding in store.list_holdings()] == ["AAPL", "MRVL", "NVDA"]

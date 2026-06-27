@@ -45,3 +45,21 @@
   - `latest_weekly_brief()` / `list_weekly_briefs()` now order by `generated_at desc, id desc`.
 - Re-verified post-edit:
   - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `7 passed`.
+
+## Follow-up fix (recommendation schema migration)
+
+- Updated `src/mi_platform/store.py` with recommendation table migration logic in `initialize()`:
+  - Added `_ensure_recommendations_table(connection)` helper.
+  - Creates current schema when table is missing: `id text primary key, ticker text not null, payload text not null`.
+  - Detects legacy `recommendations` schema without `id`, migrates rows from old `(ticker, payload)` rows into a new current-schema table, and replaces the old table.
+  - Migration injects missing payload fields:
+    - `id` as `rec-migrated-{ticker.lower()}`
+    - `ticker` when missing
+    - `best_counterargument` placeholder (`Legacy payloads do not include a best counterargument.`)
+- `list_holdings()` now orders by `ticker asc` for deterministic listing.
+- Added tests:
+  - `test_store_migrates_legacy_recommendations_table` validates old-schema migration and retained recommendation fields with migrated ID.
+  - `test_list_holdings_is_ordered_by_ticker` validates deterministic ticker ordering.
+- Re-verified:
+  - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `5 passed`.
+  - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `9 passed`.
