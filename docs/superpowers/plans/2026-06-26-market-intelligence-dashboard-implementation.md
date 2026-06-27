@@ -966,7 +966,8 @@ class MarketStore:
                 create table if not exists holdings (
                     ticker text primary key,
                     payload text not null,
-                    updated_at text not null
+                    updated_at text not null,
+                    sort_order integer not null
                 );
                 create table if not exists sources (
                     id text primary key,
@@ -1001,14 +1002,20 @@ class MarketStore:
 
     def save_holdings(self, holdings: list[Holding]) -> None:
         with self.connect() as connection:
+            values = [
+                (item.ticker, self._dump(item), item.updated_at.isoformat(), sort_order)
+                for sort_order, item in enumerate(holdings)
+            ]
             connection.executemany(
-                "insert or replace into holdings (ticker, payload, updated_at) values (?, ?, ?)",
-                [(item.ticker, self._dump(item), item.updated_at.isoformat()) for item in holdings],
+                "insert or replace into holdings (ticker, payload, updated_at, sort_order) values (?, ?, ?, ?)",
+                values,
             )
 
     def list_holdings(self) -> list[Holding]:
         with self.connect() as connection:
-            rows = connection.execute("select payload from holdings order by rowid").fetchall()
+            rows = connection.execute(
+                "select payload from holdings order by sort_order asc, ticker asc"
+            ).fetchall()
         return [self._load(Holding, row["payload"]) for row in rows]
 
     def save_sources(self, sources: list[SourceItem]) -> None:

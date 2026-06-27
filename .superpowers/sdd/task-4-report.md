@@ -96,3 +96,26 @@
 - Re-verified:
   - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `7 passed`.
   - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `11 passed`.
+
+## Follow-up fix (ambiguous recommendation remap + holdings sort order)
+
+- Updated `src/mi_platform/store.py` for safe remapping and deterministic holdings order:
+  - `_build_ticker_recommendation_id_map()` now maps a ticker only when unambiguous:
+    - if any `rec-migrated-*` id exists, it prefers the lexicographically smallest migrated id;
+    - else only maps tickers with exactly one recommendation id;
+    - otherwise leaves ticker unmapped so legacy `recommendation_ids` like `"NVDA"` are not silently rewritten.
+  - `list_holdings()` now relies on a persisted `sort_order` and orders by `sort_order asc, ticker asc`.
+  - Added holdings schema migration in `initialize()`:
+    - `sort_order integer not null` is part of holdings schema;
+    - `_ensure_holdings_table()` migrates old holdings tables missing `sort_order` by copying rows in current rowid order and assigning deterministic sort positions.
+  - `save_holdings()` now stores `sort_order` using input order.
+- Added regression tests in `tests/test_store.py`:
+  - `test_store_does_not_remap_ambiguous_ticker_recommendation_ids` verifies two non-migrated NVDA recommendations leave `"NVDA"` unchanged in legacy brief IDs.
+  - `test_list_holdings_is_ordered_by_ticker` validates seeded save/list preserves order `["MRVL","AAPL","NVDA"]`.
+  - `test_list_holdings_preserves_save_order` validates saving `[MRVL, NVDA]` returns `["MRVL", "NVDA"]`.
+- Updated `src/mi_platform/store.py`/task docs for holdings schema/order and removed stale rowid assumptions in:
+  - `.superpowers/sdd/task-4-brief.md`
+  - `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md`
+- Re-verified:
+  - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `9 passed`.
+  - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `13 passed`.

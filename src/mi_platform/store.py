@@ -34,7 +34,8 @@ class MarketStore:
                 create table if not exists holdings (
                     ticker text primary key,
                     payload text not null,
-                    updated_at text not null
+                    updated_at text not null,
+                    sort_order integer not null
                 );
                 create table if not exists sources (
                     id text primary key,
@@ -53,6 +54,7 @@ class MarketStore:
                 );
                 """
             )
+            self._ensure_holdings_table(connection)
             self._ensure_recommendations_table(connection)
             ticker_to_recommendation_id = self._build_ticker_recommendation_id_map(
                 connection
@@ -69,6 +71,43 @@ class MarketStore:
     @staticmethod
     def _load(model_type: type[ModelT], payload: str) -> ModelT:
         return model_type.model_validate(json.loads(payload))
+
+    def _ensure_holdings_table(self, connection: sqlite3.Connection) -> None:
+        table_exists = connection.execute(
+            "select name from sqlite_master where type='table' and name='holdings'"
+        ).fetchone()
+
+        if table_exists is None:
+            return
+
+        columns = {
+            row["name"] for row in connection.execute("pragma table_info(holdings)")
+        }
+        if "sort_order" in columns:
+            return
+
+        connection.execute(
+            """
+            create table holdings_new (
+                ticker text primary key,
+                payload text not null,
+                updated_at text not null,
+                sort_order integer not null
+            )
+            """
+        )
+
+        old_rows = connection.execute(
+            "select rowid, ticker, payload, updated_at from holdings order by rowid"
+        ).fetchall()
+        for sort_order, row in enumerate(old_rows):
+            connection.execute(
+                "insert into holdings_new (ticker, payload, updated_at, sort_order) values (?, ?, ?, ?)",
+                (row["ticker"], row["payload"], row["updated_at"], sort_order),
+            )
+
+        connection.execute("drop table holdings")
+        connection.execute("alter table holdings_new rename to holdings")
 
     def _ensure_recommendations_table(self, connection: sqlite3.Connection) -> None:
         table_exists = connection.execute(
@@ -122,29 +161,26 @@ class MarketStore:
         connection.execute("drop table recommendations")
         connection.execute("alter table recommendations_new rename to recommendations")
 
-    @staticmethod
-    def _recommendation_id_sort_key(recommendation_id: str) -> tuple[int, str]:
-        # Prefer migrated recommendation ids for compatibility fixes when present.
-        return (0 if recommendation_id.startswith("rec-migrated-") else 1, recommendation_id)
-
     def _build_ticker_recommendation_id_map(
         self, connection: sqlite3.Connection
     ) -> dict[str, str]:
         rows = connection.execute("select ticker, id from recommendations").fetchall()
-        ticker_to_recommendation_id: dict[str, str] = {}
-
+        recommendation_ids_by_ticker: dict[str, list[str]] = {}
         for row in rows:
-            ticker = row["ticker"]
-            recommendation_id = row["id"]
-            if ticker in ticker_to_recommendation_id:
-                existing = ticker_to_recommendation_id[ticker]
-                if (
-                    self._recommendation_id_sort_key(recommendation_id)
-                    < self._recommendation_id_sort_key(existing)
-                ):
-                    ticker_to_recommendation_id[ticker] = recommendation_id
-            else:
-                ticker_to_recommendation_id[ticker] = recommendation_id
+            recommendation_ids_by_ticker.setdefault(row["ticker"], []).append(row["id"])
+
+        ticker_to_recommendation_id: dict[str, str] = {}
+        for ticker, recommendation_ids in recommendation_ids_by_ticker.items():
+            migrated_ids = [
+                recommendation_id
+                for recommendation_id in recommendation_ids
+                if recommendation_id.startswith("rec-migrated-")
+            ]
+            if migrated_ids:
+                # If a migrated recommendation exists, prefer it for compatibility remapping.
+                ticker_to_recommendation_id[ticker] = min(migrated_ids)
+            elif len(recommendation_ids) == 1:
+                ticker_to_recommendation_id[ticker] = recommendation_ids[0]
 
         return ticker_to_recommendation_id
 
@@ -176,14 +212,20 @@ class MarketStore:
 
     def save_holdings(self, holdings: list[Holding]) -> None:
         with self.connect() as connection:
+            values = [
+                (item.ticker, self._dump(item), item.updated_at.isoformat(), sort_order)
+                for sort_order, item in enumerate(holdings)
+            ]
             connection.executemany(
-                "insert or replace into holdings (ticker, payload, updated_at) values (?, ?, ?)",
-                [(item.ticker, self._dump(item), item.updated_at.isoformat()) for item in holdings],
+                "insert or replace into holdings (ticker, payload, updated_at, sort_order) values (?, ?, ?, ?)",
+                values,
             )
 
     def list_holdings(self) -> list[Holding]:
         with self.connect() as connection:
-            rows = connection.execute("select payload from holdings order by ticker asc").fetchall()
+            rows = connection.execute(
+                "select payload from holdings order by sort_order asc, ticker asc"
+            ).fetchall()
         return [self._load(Holding, row["payload"]) for row in rows]
 
     def save_sources(self, sources: list[SourceItem]) -> None:
