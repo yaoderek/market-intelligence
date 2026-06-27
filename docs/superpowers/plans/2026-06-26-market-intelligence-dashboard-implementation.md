@@ -1377,7 +1377,7 @@ git commit -m "feat: score candidates and enforce allocation guardrails"
 
 **Interfaces:**
 - Consumes: `CandidateIdea`, `ScoreBreakdown`, `SourceItem`.
-- Produces: `CommitteeClient`, `DeterministicCommitteeClient`, `OpenAICommitteeClient`, `build_committee_client(...)`.
+- Produces: `CommitteeClient`, `DeterministicCommitteeClient`, `OpenAICommitteeClient`, `build_committee_client(settings: Settings | None = None, *, use_openai_committee: bool | None = None, openai_api_key: str | None = None, openai_model: str | None = None)`.
 
 OpenAI docs check: current official docs show `client.responses.create(...)` for text generation and `text={"format": {"type": "json_schema", "strict": true, "schema": ...}}` for Responses API structured outputs. Use `OPENAI_MODEL` through settings and keep deterministic committee mode as the default for tests and no-key local runs.
 
@@ -1424,6 +1424,7 @@ Create `src/mi_platform/committee.py`:
 import json
 from typing import Protocol
 
+from mi_platform.config import Settings, get_settings
 from mi_platform.models import CandidateIdea, CommitteeReview, ScoreBreakdown, SourceItem
 
 
@@ -1454,6 +1455,15 @@ class DeterministicCommitteeClient:
         missing = []
         if not evidence:
             missing.append("No stored source evidence is attached to this candidate.")
+        elif len(evidence) == 1:
+            missing.append(
+                "Only one stored source is attached; gather more independent evidence before increasing allocation."
+            )
+        if score.source_quality < 40 or score.missing_evidence_penalty > 30:
+            missing.append(
+                f"Source quality is only {score.source_quality}/100 and missing evidence penalty is "
+                f"{score.missing_evidence_penalty}/100; gather more independent evidence before increasing allocation."
+            )
         if score.valuation_sanity < 50:
             missing.append("Needs deeper valuation work before increasing allocation.")
         if score.catalyst_strength < 55:
@@ -1476,7 +1486,7 @@ class DeterministicCommitteeClient:
             ),
             final_chair_view=(
                 f"Final chair: use the score as a guardrail, require citations, and prefer staged entries "
-                f"for adds to {candidate.ticker}."
+                f"for adds to {candidate.ticker}.{(' Evidence is insufficient to increase allocation yet.' if missing else '')}"
             ),
             evidence_source_ids=evidence_ids,
             missing_evidence=missing,
@@ -1534,12 +1544,22 @@ class OpenAICommitteeClient:
 
 
 def build_committee_client(
-    use_openai_committee: bool,
-    openai_api_key: str | None,
-    openai_model: str,
+    settings: Settings | None = None,
+    *,
+    use_openai_committee: bool | None = None,
+    openai_api_key: str | None = None,
+    openai_model: str | None = None,
 ) -> CommitteeClient:
-    if use_openai_committee and openai_api_key:
-        return OpenAICommitteeClient(api_key=openai_api_key, model=openai_model)
+    active_settings = settings or get_settings()
+    active_use_openai_committee = (
+        active_settings.use_openai_committee
+        if use_openai_committee is None
+        else use_openai_committee
+    )
+    active_api_key = active_settings.openai_api_key if openai_api_key is None else openai_api_key
+    active_model = active_settings.openai_model if openai_model is None else openai_model
+    if active_use_openai_committee and active_api_key:
+        return OpenAICommitteeClient(api_key=active_api_key, model=active_model)
     return DeterministicCommitteeClient()
 ```
 
@@ -1793,11 +1813,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/briefs/generate")
     def api_generate_brief() -> dict:
-        committee_client = build_committee_client(
-            active_settings.use_openai_committee,
-            active_settings.openai_api_key,
-            active_settings.openai_model,
-        )
+        committee_client = build_committee_client(active_settings)
         generator = BriefGenerator(
             store=store,
             holdings=store.list_holdings() or seed_holdings(),
