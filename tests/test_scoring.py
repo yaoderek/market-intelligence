@@ -62,7 +62,9 @@ def test_recommendation_returns_watch_when_evidence_is_thin() -> None:
     source_items, candidates = collect_sources(holdings)
     nvda = next(holding for holding in holdings if holding.ticker == "NVDA")
     candidate = next(item for item in candidates if item.ticker == "NVDA")
-    thin_candidate = candidate.model_copy(update={"source_item_ids": []})
+    thin_candidate = candidate.model_copy(
+        update={"source_item_ids": [candidate.source_item_ids[0]]}
+    )
 
     score = score_candidate(thin_candidate, nvda, source_items)
 
@@ -125,3 +127,50 @@ def test_recommendation_handles_missing_holding_weight() -> None:
 
     assert recommendation.current_weight == 0.0
     assert isinstance(recommendation.target_weight, float)
+
+
+def test_recommendation_trims_overweight_when_evidence_is_thin() -> None:
+    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    source_items, candidates = collect_sources(holdings)
+    serv = next(holding for holding in holdings if holding.ticker == "SERV")
+    candidate = next(item for item in candidates if item.ticker == "SERV").model_copy(
+        update={"source_item_ids": []},
+    )
+    thin_overweight_holding = serv.model_copy(update={"portfolio_weight": 12.0})
+    score = score_candidate(candidate, thin_overweight_holding, source_items)
+
+    recommendation = recommend_action(
+        candidate,
+        thin_overweight_holding,
+        score,
+        source_items,
+        default_capital_plan(),
+        "review-serv-overweight",
+    )
+
+    assert recommendation.action == Action.TRIM
+    assert recommendation.target_weight == 8.0
+    assert "trim" in recommendation.staged_entry_plan.lower()
+    assert recommendation.current_weight == 12.0
+
+
+def test_recommendation_does_not_sell_non_held_poor_candidate() -> None:
+    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    source_items, candidates = collect_sources(holdings)
+    candidate = next(item for item in candidates if item.ticker == "NVDA").model_copy(
+        update={"source_item_ids": [], "themes": []},
+    )
+    score = score_candidate(candidate, None, source_items)
+
+    recommendation = recommend_action(
+        candidate,
+        None,
+        score,
+        source_items,
+        default_capital_plan(),
+        "review-nvda-no-holding",
+    )
+
+    assert recommendation.action == Action.AVOID
+    assert recommendation.current_weight == 0.0
+    assert recommendation.target_weight == 0.0

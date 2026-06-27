@@ -1141,6 +1141,9 @@ git commit -m "feat: collect traceable public source items"
 **Interfaces:**
 - Consumes: `CandidateIdea`, `Holding`, `CapitalPlan`, `SourceItem`.
 - Produces: `score_candidate(...) -> ScoreBreakdown`, `recommend_action(..., sources: list[SourceItem], ...) -> Recommendation`.
+- Behavioral guards:
+  - Apply allocation guardrails first: if current position weight is above cap, return `Action.TRIM` to the cap target.
+  - For non-held candidates with poor score, return `Action.AVOID`; do not emit `Action.SELL` without an existing holding.
 
 - [ ] **Step 1: Write failing scoring tests**
 

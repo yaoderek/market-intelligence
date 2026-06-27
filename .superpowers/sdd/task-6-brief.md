@@ -7,6 +7,9 @@
 **Interfaces:**
 - Consumes: `CandidateIdea`, `Holding`, `CapitalPlan`, `SourceItem`.
 - Produces: `score_candidate(...) -> ScoreBreakdown`, `recommend_action(..., sources: list[SourceItem], ...) -> Recommendation`.
+- Behavioral guards:
+  - Apply allocation cap before WATCH: if `current_weight > cap`, return `Action.TRIM` to `target_weight=cap`.
+  - For non-held candidates with poor scores, return `Action.AVOID` (or `Action.WATCH` if evidence is thin but score is not poor).
 
 - [ ] **Step 1: Write failing scoring tests**
 

@@ -39,3 +39,17 @@
 - Updated verification:
   - `pytest tests/test_scoring.py -v` → `6 passed`
   - `pytest tests -v` → `29 passed`
+
+## Fixup Pass: Overweight Trim Priority / Non-Held SELL Guard
+
+- Corrected decision ordering in `recommend_action(...)`:
+  - Compute `current_weight` and `cap` first.
+  - If `current_weight > cap`, return `Action.TRIM` to `target_weight=cap` (even when evidence is thin), staged plan now says to trim to guardrail and wait for evidence before adding.
+  - Prevent `Action.SELL` when there is no holding by routing non-held poor-score candidates to `Action.AVOID`/`Action.WATCH`.
+- Hardened evidence tests:
+  - `test_recommendation_returns_watch_when_evidence_is_thin` now uses a one-source (thin-evidence but non-poor) candidate so the expected action is `WATCH`.
+  - `test_recommendation_does_not_sell_non_held_poor_candidate` now ensures a genuinely poor score (`themes=[]`) and verifies `Action.AVOID`.
+- Updated `tests/test_scoring.py`, `src/mi_platform/scoring.py`.
+- Verification in this pass:
+  - `pytest tests/test_scoring.py -v` → `8 passed`
+  - `pytest tests -v` → `31 passed`

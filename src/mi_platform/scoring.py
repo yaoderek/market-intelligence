@@ -114,6 +114,7 @@ def recommend_action(
     committee_review_id: str,
 ) -> Recommendation:
     current_weight = _current_weight(holding)
+    has_holding = holding is not None
     relevant_sources = _sources_for(candidate, sources)
     evidence_lines = _evidence_lines(candidate, sources)
     evidence_is_thin = (
@@ -128,7 +129,21 @@ def recommend_action(
         else capital_plan.max_single_position_weight
     )
 
-    if evidence_is_thin:
+    if current_weight > cap:
+        action = Action.TRIM
+        target_weight = cap
+        staged_entry = (
+            "Trim to the guardrail limit; add to this position only after additional evidence."
+        )
+    elif has_holding and score.total_score < 42:
+        action = Action.SELL
+        target_weight = 0.0
+        staged_entry = "No staged buy. Revisit after new evidence or catalyst."
+    elif score.total_score < 42:
+        action = Action.AVOID
+        target_weight = current_weight
+        staged_entry = "Avoid taking a new position until stronger evidence and sizing case emerge."
+    elif evidence_is_thin:
         action = Action.WATCH
         target_weight = current_weight
         staged_entry = "Wait for additional evidence before changing allocation."
@@ -138,10 +153,6 @@ def recommend_action(
         staged_entry = (
             "Buy in two equal tranches: one now and one after the next major catalyst."
         )
-    elif score.total_score < 42:
-        action = Action.SELL
-        target_weight = 0.0
-        staged_entry = "No staged buy. Revisit after new evidence or catalyst."
     elif score.total_score < 52 or current_weight > cap:
         action = Action.TRIM
         target_weight = min(current_weight, cap)
@@ -159,8 +170,11 @@ def recommend_action(
     )
 
     evidence_line = (
-        " | ".join(evidence_lines) if evidence_lines else "No matching evidence sources found."
+        " | ".join(evidence_lines)
+        if evidence_lines
+        else "No matching evidence sources found."
     )
+    evidence_count = len(relevant_sources)
     weak_scores = sorted(
         {
             "speculative_risk": score.speculative_risk,
@@ -174,15 +188,22 @@ def recommend_action(
         key=lambda item: item[1],
     )[:2]
     weak_points = ", ".join(f"{label}={value}/100" for label, value in weak_scores)
+    weakest_dimension, weakest_value = weak_scores[0]
 
     evidence_statement = (
         "Evidence is sufficient for active sizing."
         if not evidence_is_thin
         else "Evidence is insufficient; recommending WATCH until more sources are available."
     )
+    evidence_context = (
+        f"Evidence coverage is only {evidence_count} source(s), below the "
+        f"{EVIDENCE_SOURCE_THRESHOLD}-source minimum."
+        if evidence_is_thin
+        else "Evidence coverage is adequate for this action."
+    )
     counter = (
-        f"Main weakness: {weak_points}. "
-        f"Missing-evidence penalty is {score.missing_evidence_penalty}/100."
+        f"Primary weakness is {weakest_dimension.replace('_', ' ')} at {weakest_value}; "
+        f"other pressure points: {weak_points}. {evidence_context}"
     )
 
     return Recommendation(
