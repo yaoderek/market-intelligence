@@ -1422,6 +1422,7 @@ Create `src/mi_platform/committee.py`:
 
 ```python
 import json
+from uuid import uuid4
 from typing import Protocol
 
 from mi_platform.config import Settings, get_settings
@@ -1434,6 +1435,7 @@ class CommitteeClient(Protocol):
         candidate: CandidateIdea,
         score: ScoreBreakdown,
         sources: list[SourceItem],
+        run_id: str | None = None,
     ) -> CommitteeReview:
         raise NotImplementedError
 
@@ -1443,12 +1445,45 @@ def _evidence(candidate: CandidateIdea, sources: list[SourceItem]) -> list[Sourc
     return [source for source in sources if source.id in ids]
 
 
+def _review_id(candidate: CandidateIdea, run_id: str | None) -> str:
+    run_part = run_id or uuid4().hex[:12]
+    return f"review-{run_part}-{candidate.ticker.lower()}"
+
+
+def _normalize_committee_review(
+    review: CommitteeReview,
+    candidate: CandidateIdea,
+    evidence: list[SourceItem],
+    run_id: str | None,
+) -> CommitteeReview:
+    attached_ids = [source.id for source in evidence]
+    attached_id_set = set(attached_ids)
+    filtered_ids = [
+        source_id for source_id in review.evidence_source_ids if source_id in attached_id_set
+    ]
+    missing = list(review.missing_evidence)
+    if len(filtered_ids) != len(review.evidence_source_ids):
+        missing.append(
+            "Model cited sources outside the stored evidence set; invalid citations were removed."
+        )
+
+    return review.model_copy(
+        update={
+            "id": _review_id(candidate, run_id),
+            "candidate_id": candidate.id,
+            "evidence_source_ids": filtered_ids,
+            "missing_evidence": missing,
+        }
+    )
+
+
 class DeterministicCommitteeClient:
     def review(
         self,
         candidate: CandidateIdea,
         score: ScoreBreakdown,
         sources: list[SourceItem],
+        run_id: str | None = None,
     ) -> CommitteeReview:
         evidence = _evidence(candidate, sources)
         evidence_ids = [source.id for source in evidence[:3]]
@@ -1470,7 +1505,7 @@ class DeterministicCommitteeClient:
             missing.append("Needs a clearer dated catalyst.")
 
         return CommitteeReview(
-            id=f"review-{candidate.ticker.lower()}",
+            id=_review_id(candidate, run_id),
             candidate_id=candidate.id,
             bull_case=(
                 f"Bull analyst: {candidate.ticker} fits themes {', '.join(candidate.themes)} "
@@ -1506,6 +1541,7 @@ class OpenAICommitteeClient:
         candidate: CandidateIdea,
         score: ScoreBreakdown,
         sources: list[SourceItem],
+        run_id: str | None = None,
     ) -> CommitteeReview:
         evidence = _evidence(candidate, sources)
         schema = CommitteeReview.model_json_schema()
@@ -1540,7 +1576,8 @@ class OpenAICommitteeClient:
                 }
             },
         )
-        return CommitteeReview.model_validate_json(response.output_text)
+        parsed = CommitteeReview.model_validate_json(response.output_text)
+        return _normalize_committee_review(parsed, candidate, evidence, run_id)
 
 
 def build_committee_client(
@@ -1655,13 +1692,19 @@ class BriefGenerator:
         sources, candidates = collect_sources(self.holdings)
         self.store.save_sources(sources)
         holdings_by_ticker = {holding.ticker: holding for holding in self.holdings}
+        brief_id = f"brief-{uuid4().hex[:12]}"
 
         reviews = []
         recommendations = []
         for candidate in candidates:
             holding = holdings_by_ticker.get(candidate.ticker)
             score = score_candidate(candidate, holding, sources)
-            review = self.committee_client.review(candidate, score, sources)
+            review = self.committee_client.review(
+                candidate,
+                score,
+                sources,
+                run_id=brief_id,
+            )
             reviews.append(review)
             recommendations.append(
                 recommend_action(
@@ -1682,7 +1725,7 @@ class BriefGenerator:
             action_counts[recommendation.action.value] = action_counts.get(recommendation.action.value, 0) + 1
 
         brief = WeeklyBrief(
-            id=f"brief-{uuid4().hex[:12]}",
+            id=brief_id,
             portfolio_snapshot=portfolio_snapshot(self.holdings),
             capital_plan_snapshot=self.capital_plan,
             source_item_ids=[source.id for source in sources],

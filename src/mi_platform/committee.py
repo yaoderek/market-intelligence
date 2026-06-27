@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 from typing import Protocol
 
 from mi_platform.config import Settings, get_settings
@@ -15,6 +16,7 @@ class CommitteeClient(Protocol):
         candidate: CandidateIdea,
         score: ScoreBreakdown,
         sources: list[SourceItem],
+        run_id: str | None = None,
     ) -> CommitteeReview:
         raise NotImplementedError
 
@@ -50,12 +52,43 @@ def _missing_evidence_messages(score: ScoreBreakdown, evidence_count: int) -> li
     return missing
 
 
+def _review_id(candidate: CandidateIdea, run_id: str | None) -> str:
+    run_part = run_id or uuid4().hex[:12]
+    return f"review-{run_part}-{candidate.ticker.lower()}"
+
+
+def _normalize_committee_review(
+    review: CommitteeReview,
+    candidate: CandidateIdea,
+    evidence: list[SourceItem],
+    run_id: str | None,
+) -> CommitteeReview:
+    attached_ids = [source.id for source in evidence]
+    attached_id_set = set(attached_ids)
+    filtered_ids = [source_id for source_id in review.evidence_source_ids if source_id in attached_id_set]
+    missing = list(review.missing_evidence)
+    if len(filtered_ids) != len(review.evidence_source_ids):
+        missing.append(
+            "Model cited sources outside the stored evidence set; invalid citations were removed."
+        )
+
+    return review.model_copy(
+        update={
+            "id": _review_id(candidate, run_id),
+            "candidate_id": candidate.id,
+            "evidence_source_ids": filtered_ids,
+            "missing_evidence": missing,
+        }
+    )
+
+
 class DeterministicCommitteeClient:
     def review(
         self,
         candidate: CandidateIdea,
         score: ScoreBreakdown,
         sources: list[SourceItem],
+        run_id: str | None = None,
     ) -> CommitteeReview:
         evidence = _evidence(candidate, sources)
         evidence_ids = [source.id for source in evidence[:3]]
@@ -65,7 +98,7 @@ class DeterministicCommitteeClient:
         )
 
         return CommitteeReview(
-            id=f"review-{candidate.ticker.lower()}",
+            id=_review_id(candidate, run_id),
             candidate_id=candidate.id,
             bull_case=(
                 f"Bull analyst: {candidate.ticker} fits themes {', '.join(candidate.themes)} "
@@ -103,6 +136,7 @@ class OpenAICommitteeClient:
         candidate: CandidateIdea,
         score: ScoreBreakdown,
         sources: list[SourceItem],
+        run_id: str | None = None,
     ) -> CommitteeReview:
         evidence = _evidence(candidate, sources)
         schema = CommitteeReview.model_json_schema()
@@ -137,7 +171,8 @@ class OpenAICommitteeClient:
                 }
             },
         )
-        return CommitteeReview.model_validate_json(response.output_text)
+        parsed = CommitteeReview.model_validate_json(response.output_text)
+        return _normalize_committee_review(parsed, candidate, evidence, run_id)
 
 
 def build_committee_client(

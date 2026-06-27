@@ -1,8 +1,10 @@
 from pathlib import Path
 
 from mi_platform.committee import DeterministicCommitteeClient
+from mi_platform.committee import _normalize_committee_review
 from mi_platform.committee import build_committee_client
 from mi_platform.config import Settings, get_settings
+from mi_platform.models import CommitteeReview
 from mi_platform.portfolio import load_seed_holdings
 from mi_platform.scoring import score_candidate
 from mi_platform.sources import collect_sources
@@ -24,6 +26,38 @@ def test_deterministic_committee_returns_adversarial_review() -> None:
     assert 0 <= review.confidence <= 100
 
 
+def test_deterministic_committee_ids_are_unique_without_run_id() -> None:
+    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    sources, candidates = collect_sources(holdings)
+    candidate = next(item for item in candidates if item.ticker == "NVDA")
+    holding = next(item for item in holdings if item.ticker == "NVDA")
+    score = score_candidate(candidate, holding, sources)
+    client = DeterministicCommitteeClient()
+
+    first = client.review(candidate, score, sources)
+    second = client.review(candidate, score, sources)
+
+    assert first.id != second.id
+    assert first.id.startswith("review-")
+    assert second.id.startswith("review-")
+
+
+def test_deterministic_committee_ids_include_run_id() -> None:
+    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    sources, candidates = collect_sources(holdings)
+    candidate = next(item for item in candidates if item.ticker == "NVDA")
+    holding = next(item for item in holdings if item.ticker == "NVDA")
+    score = score_candidate(candidate, holding, sources)
+    client = DeterministicCommitteeClient()
+
+    first = client.review(candidate, score, sources, run_id="brief-a")
+    second = client.review(candidate, score, sources, run_id="brief-b")
+
+    assert first.id != second.id
+    assert "brief-a" in first.id
+    assert "brief-b" in second.id
+
+
 def test_deterministic_committee_marks_thin_evidence_missing() -> None:
     holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
     sources, candidates = collect_sources(holdings)
@@ -38,6 +72,32 @@ def test_deterministic_committee_marks_thin_evidence_missing() -> None:
     assert "Only one stored source is attached" in joined
     assert "source quality" in joined.lower()
     assert "missing evidence penalty" in joined.lower()
+
+
+def test_normalize_committee_review_filters_invalid_citations() -> None:
+    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    sources, candidates = collect_sources(holdings)
+    candidate = next(item for item in candidates if item.ticker == "NVDA")
+    evidence = [source for source in sources if source.id in candidate.source_item_ids][:2]
+
+    raw_review = CommitteeReview(
+        id="static-model-id",
+        candidate_id="WRONG",
+        bull_case="Bull",
+        bear_case="Bear",
+        allocator_view="Allocator",
+        final_chair_view="Chair",
+        evidence_source_ids=[evidence[0].id, "invalid-source-id"],
+        missing_evidence=[],
+        confidence=88,
+    )
+
+    review = _normalize_committee_review(raw_review, candidate, evidence, "brief-xyz")
+
+    assert review.candidate_id == candidate.id
+    assert review.id == f"review-brief-xyz-{candidate.ticker.lower()}"
+    assert review.evidence_source_ids == [evidence[0].id]
+    assert "invalid citations were removed" in " ".join(review.missing_evidence).lower()
 
 
 def test_build_committee_client_falls_back_without_api_key(monkeypatch) -> None:
