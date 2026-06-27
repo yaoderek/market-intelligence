@@ -182,9 +182,6 @@ dev = [
   "ruff>=0.5"
 ]
 
-[project.scripts]
-market-intel = "mi_platform.app:main"
-
 [tool.setuptools.packages.find]
 where = ["src"]
 
@@ -259,14 +256,6 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 pytest
 ```
-
-Run the app:
-
-```bash
-market-intel
-```
-
-Then open `http://127.0.0.1:8000`.
 ````
 
 - [ ] **Step 4: Run test to verify it passes**
@@ -1792,7 +1781,16 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 4: Add temporary templates so API app can mount**
+- [ ] **Step 4: Add console script entrypoint now that app module exists**
+
+Update `pyproject.toml`:
+
+```toml
+[project.scripts]
+market-intel = "mi_platform.app:main"
+```
+
+- [ ] **Step 5: Add temporary templates so API app can mount**
 
 Create `src/mi_platform/templates/index.html`:
 
@@ -1822,16 +1820,16 @@ body {
 }
 ```
 
-- [ ] **Step 5: Run tests**
+- [ ] **Step 6: Run tests**
 
 Run: `pytest tests/test_api.py -v`
 
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-git add src/mi_platform/api.py src/mi_platform/app.py src/mi_platform/templates/index.html src/mi_platform/templates/portfolio.html src/mi_platform/static/styles.css tests/test_api.py
+git add src/mi_platform/api.py src/mi_platform/app.py pyproject.toml src/mi_platform/templates/index.html src/mi_platform/templates/portfolio.html src/mi_platform/static/styles.css tests/test_api.py
 git commit -m "feat: expose local market intelligence api"
 ```
 
