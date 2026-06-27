@@ -80,3 +80,19 @@
 - Re-verified:
   - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `6 passed`.
   - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `10 passed`.
+
+## Follow-up fix (staged-upgrade legacy ID compatibility)
+
+- Fixed a remaining migration gap in `src/mi_platform/store.py`:
+  - `initialize()` now always builds a ticker-to-recommendation-id map from the current `recommendations` table, even after legacy migration has already been applied.
+  - Added deterministic selection for multiple recommendations per ticker in `_build_ticker_recommendation_id_map()`:
+    - chooses lexicographically smallest id, with `rec-migrated-` ids preferred first when present.
+  - `initialize()` always calls `_migrate_weekly_briefs_recommendation_ids()` when the mapping is non-empty, so stale `recommendation_ids` from older briefs (e.g., `["NVDA"]`) are repaired in staged-upgrade cases.
+- Added regression test `test_store_rewrites_recommendation_ids_from_current_schema_recommendations`:
+  - creates a current-schema `recommendations` row (`rec-migrated-nvda` / `NVDA`),
+  - creates a legacy weekly brief with `recommendation_ids=["NVDA"]`,
+  - verifies post-`initialize()` brief contains `["rec-migrated-nvda"]`.
+- Tightened deterministic holdings order test by asserting a sorted ticker expectation directly: `sorted(["MRVL","AAPL","NVDA"])`.
+- Re-verified:
+  - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `7 passed`.
+  - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `11 passed`.

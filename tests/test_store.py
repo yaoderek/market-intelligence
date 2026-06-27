@@ -257,6 +257,96 @@ def test_store_migrates_recommendation_ids_in_legacy_weekly_briefs(tmp_path: Pat
     assert migrated_brief.recommendation_ids == ["rec-migrated-nvda"]
 
 
+def test_store_rewrites_recommendation_ids_from_current_schema_recommendations(tmp_path: Path) -> None:
+    store = MarketStore(tmp_path / "test.db")
+    with store.connect() as connection:
+        connection.execute(
+            """
+            create table recommendations (
+                id text primary key,
+                ticker text not null,
+                payload text not null
+            );
+            """
+        )
+        current_recommendation_payload = json.dumps(
+            {
+                "id": "rec-migrated-nvda",
+                "ticker": "NVDA",
+                "action": "add",
+                "conviction": 80,
+                "current_weight": 5.42,
+                "target_weight": 8.0,
+                "suggested_dollar_move": 650,
+                "staged_entry_plan": "Buy in two equal tranches.",
+                "main_reason": "Strong AI infrastructure fit.",
+                "main_risk": "Valuation risk.",
+                "best_counterargument": "Legacy recommendation did not include a best counterargument.",
+                "catalyst_window": "3-12 months",
+                "source_item_ids": ["source-1"],
+                "committee_review_id": "review-1",
+            }
+        )
+        connection.execute(
+            "insert into recommendations (id, ticker, payload) values (?, ?, ?)",
+            (
+                "rec-migrated-nvda",
+                "NVDA",
+                current_recommendation_payload,
+            ),
+        )
+        connection.execute(
+            """
+            create table weekly_briefs (
+                id text primary key,
+                payload text not null,
+                generated_at text not null
+            );
+            """
+        )
+        legacy_brief = WeeklyBrief(
+            id="brief-current-schema-legacy-ids",
+            portfolio_snapshot=PortfolioSnapshot(
+                holding_count=1,
+                known_current_value=866.38,
+                largest_holding=Holding(
+                    ticker="NVDA",
+                    company_name="Nvidia",
+                    asset_type="stock",
+                    current_value=866.38,
+                    shares=4.5,
+                ),
+                tickers=["NVDA"],
+            ),
+            capital_plan_snapshot=CapitalPlan(
+                cash_available=100.0,
+                incoming_capital=200.0,
+                deployable_total=300.0,
+                reserved_cash=0.0,
+            ),
+            source_item_ids=["source-1"],
+            candidate_ids=["NVDA"],
+            committee_review_ids=["review-1"],
+            recommendation_ids=["NVDA"],
+            summary="Test brief.",
+            status=BriefStatus.COMPLETE,
+        )
+        connection.execute(
+            "insert into weekly_briefs (id, payload, generated_at) values (?, ?, ?)",
+            (
+                legacy_brief.id,
+                legacy_brief.model_dump_json(),
+                datetime(2026, 6, 26, tzinfo=timezone.utc).isoformat(),
+            ),
+        )
+
+    store.initialize()
+    migrated_brief = store.latest_weekly_brief()
+
+    assert migrated_brief is not None
+    assert migrated_brief.recommendation_ids == ["rec-migrated-nvda"]
+
+
 def test_list_holdings_is_ordered_by_ticker(tmp_path: Path) -> None:
     store = MarketStore(tmp_path / "test.db")
     store.initialize()
@@ -283,4 +373,4 @@ def test_list_holdings_is_ordered_by_ticker(tmp_path: Path) -> None:
         ]
     )
 
-    assert [holding.ticker for holding in store.list_holdings()] == ["AAPL", "MRVL", "NVDA"]
+    assert [holding.ticker for holding in store.list_holdings()] == sorted(["MRVL", "AAPL", "NVDA"])

@@ -53,10 +53,14 @@ class MarketStore:
                 );
                 """
             )
-            ticker_to_recommendation_id = self._ensure_recommendations_table(connection)
-            self._migrate_weekly_briefs_recommendation_ids(
-                connection, ticker_to_recommendation_id
+            self._ensure_recommendations_table(connection)
+            ticker_to_recommendation_id = self._build_ticker_recommendation_id_map(
+                connection
             )
+            if ticker_to_recommendation_id:
+                self._migrate_weekly_briefs_recommendation_ids(
+                    connection, ticker_to_recommendation_id
+                )
 
     @staticmethod
     def _dump(model: BaseModel) -> str:
@@ -66,7 +70,7 @@ class MarketStore:
     def _load(model_type: type[ModelT], payload: str) -> ModelT:
         return model_type.model_validate(json.loads(payload))
 
-    def _ensure_recommendations_table(self, connection: sqlite3.Connection) -> dict[str, str]:
+    def _ensure_recommendations_table(self, connection: sqlite3.Connection) -> None:
         table_exists = connection.execute(
             "select name from sqlite_master where type='table' and name='recommendations'"
         ).fetchone()
@@ -75,21 +79,19 @@ class MarketStore:
             connection.execute(
                 """
                 create table recommendations (
-                    id text primary key,
-                    ticker text not null,
-                    payload text not null
+                id text primary key,
+                ticker text not null,
+                payload text not null
                 );
                 """
             )
-            return {}
+            return
 
         columns = {
             row["name"] for row in connection.execute("pragma table_info(recommendations)")
         }
         if "id" in columns:
-            return {}
-
-        ticker_to_recommendation_id: dict[str, str] = {}
+            return
 
         connection.execute(
             """
@@ -112,7 +114,6 @@ class MarketStore:
                 "Legacy recommendation did not include a best counterargument.",
             )
             migrated = Recommendation.model_validate(payload)
-            ticker_to_recommendation_id[row["ticker"]] = migrated.id
             connection.execute(
                 "insert into recommendations_new (id, ticker, payload) values (?, ?, ?)",
                 (migrated.id, migrated.ticker, self._dump(migrated)),
@@ -120,6 +121,31 @@ class MarketStore:
 
         connection.execute("drop table recommendations")
         connection.execute("alter table recommendations_new rename to recommendations")
+
+    @staticmethod
+    def _recommendation_id_sort_key(recommendation_id: str) -> tuple[int, str]:
+        # Prefer migrated recommendation ids for compatibility fixes when present.
+        return (0 if recommendation_id.startswith("rec-migrated-") else 1, recommendation_id)
+
+    def _build_ticker_recommendation_id_map(
+        self, connection: sqlite3.Connection
+    ) -> dict[str, str]:
+        rows = connection.execute("select ticker, id from recommendations").fetchall()
+        ticker_to_recommendation_id: dict[str, str] = {}
+
+        for row in rows:
+            ticker = row["ticker"]
+            recommendation_id = row["id"]
+            if ticker in ticker_to_recommendation_id:
+                existing = ticker_to_recommendation_id[ticker]
+                if (
+                    self._recommendation_id_sort_key(recommendation_id)
+                    < self._recommendation_id_sort_key(existing)
+                ):
+                    ticker_to_recommendation_id[ticker] = recommendation_id
+            else:
+                ticker_to_recommendation_id[ticker] = recommendation_id
+
         return ticker_to_recommendation_id
 
     @staticmethod
