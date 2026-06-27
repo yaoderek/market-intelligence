@@ -33,3 +33,15 @@
 - Re-verified:
   - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `7 passed`.
   - `source .venv311/bin/activate && pytest -q` → `14 passed`.
+
+## Follow-up fix (stable ids across runs)
+
+- Updated implementation plan snippet in `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md` to use run/review-specific recommendation IDs:
+  - `id=f"rec-{committee_review_id}-{candidate.ticker.lower()}"`
+  - replaced legacy `id=f"rec-{candidate.ticker.lower()}-base"` pattern.
+- Confirmed `.superpowers/sdd/task-*.md` contains no remaining stale review of this snippet (no Task 6/8 brief files present in current tree).
+- Added optional deterministic ordering hardening:
+  - `list_sources()` now orders by `retrieved_at desc, id desc`.
+  - `latest_weekly_brief()` / `list_weekly_briefs()` now order by `generated_at desc, id desc`.
+- Re-verified post-edit:
+  - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `7 passed`.

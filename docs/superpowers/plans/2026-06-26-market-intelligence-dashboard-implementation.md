@@ -1020,7 +1020,7 @@ class MarketStore:
 
     def list_sources(self) -> list[SourceItem]:
         with self.connect() as connection:
-            rows = connection.execute("select payload from sources order by retrieved_at desc").fetchall()
+            rows = connection.execute("select payload from sources order by retrieved_at desc, id desc").fetchall()
         return [self._load(SourceItem, row["payload"]) for row in rows]
 
     def save_committee_reviews(self, reviews: list[CommitteeReview]) -> None:
@@ -1054,13 +1054,13 @@ class MarketStore:
     def latest_weekly_brief(self) -> WeeklyBrief | None:
         with self.connect() as connection:
             row = connection.execute(
-                "select payload from weekly_briefs order by generated_at desc limit 1"
+                "select payload from weekly_briefs order by generated_at desc, id desc limit 1"
             ).fetchone()
         return None if row is None else self._load(WeeklyBrief, row["payload"])
 
     def list_weekly_briefs(self) -> list[WeeklyBrief]:
         with self.connect() as connection:
-            rows = connection.execute("select payload from weekly_briefs order by generated_at desc").fetchall()
+            rows = connection.execute("select payload from weekly_briefs order by generated_at desc, id desc").fetchall()
         return [self._load(WeeklyBrief, row["payload"]) for row in rows]
 ```
 
@@ -1419,7 +1419,7 @@ def recommend_action(
     )
 
     return Recommendation(
-        id=f"rec-{candidate.ticker.lower()}-base",
+        id=f"rec-{committee_review_id}-{candidate.ticker.lower()}",
         ticker=candidate.ticker,
         action=action,
         conviction=score.total_score,
