@@ -63,3 +63,20 @@
 - Re-verified:
   - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `5 passed`.
   - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `9 passed`.
+
+## Follow-up fix (legacy weekly brief migration mapping)
+
+- Extended recommendation migration in `src/mi_platform/store.py` to rebuild recommendation IDs referenced by legacy briefs:
+  - `_ensure_recommendations_table(connection)` now returns a `ticker -> migrated recommendation id` map while migrating old `(ticker, payload)` rows.
+  - Added `_migrate_weekly_briefs_recommendation_ids(connection, ticker_to_recommendation_id)` called from `initialize()` to remap legacy `recommendation_ids` values like `["NVDA"]` to `["rec-migrated-nvda"]` after recommendation migration.
+  - Existing non-matching `recommendation_ids` entries are preserved.
+  - Clarified injected legacy `best_counterargument` text to:
+    - `"Legacy recommendation did not include a best counterargument."`
+- Added regression test `test_store_migrates_recommendation_ids_in_legacy_weekly_briefs` in `tests/test_store.py`:
+  - creates an old `recommendations` table and old `weekly_briefs` payload with `recommendation_ids=["NVDA"]`,
+  - calls `store.initialize()`,
+  - verifies migrated recommendation id is `rec-migrated-nvda`,
+  - verifies latest brief rewrites to `recommendation_ids == ["rec-migrated-nvda"]`.
+- Re-verified:
+  - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `6 passed`.
+  - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `10 passed`.

@@ -53,7 +53,10 @@ class MarketStore:
                 );
                 """
             )
-            self._ensure_recommendations_table(connection)
+            ticker_to_recommendation_id = self._ensure_recommendations_table(connection)
+            self._migrate_weekly_briefs_recommendation_ids(
+                connection, ticker_to_recommendation_id
+            )
 
     @staticmethod
     def _dump(model: BaseModel) -> str:
@@ -63,7 +66,7 @@ class MarketStore:
     def _load(model_type: type[ModelT], payload: str) -> ModelT:
         return model_type.model_validate(json.loads(payload))
 
-    def _ensure_recommendations_table(self, connection: sqlite3.Connection) -> None:
+    def _ensure_recommendations_table(self, connection: sqlite3.Connection) -> dict[str, str]:
         table_exists = connection.execute(
             "select name from sqlite_master where type='table' and name='recommendations'"
         ).fetchone()
@@ -78,13 +81,15 @@ class MarketStore:
                 );
                 """
             )
-            return
+            return {}
 
         columns = {
             row["name"] for row in connection.execute("pragma table_info(recommendations)")
         }
         if "id" in columns:
-            return
+            return {}
+
+        ticker_to_recommendation_id: dict[str, str] = {}
 
         connection.execute(
             """
@@ -99,13 +104,15 @@ class MarketStore:
         old_rows = connection.execute("select ticker, payload from recommendations").fetchall()
         for row in old_rows:
             payload = json.loads(row["payload"])
-            payload["id"] = payload.get("id", f"rec-migrated-{row['ticker'].lower()}")
+            migrated_id = f"rec-migrated-{row['ticker'].lower()}"
+            payload["id"] = migrated_id
             payload["ticker"] = payload.get("ticker", row["ticker"])
             payload.setdefault(
                 "best_counterargument",
-                "Legacy payloads do not include a best counterargument.",
+                "Legacy recommendation did not include a best counterargument.",
             )
             migrated = Recommendation.model_validate(payload)
+            ticker_to_recommendation_id[row["ticker"]] = migrated.id
             connection.execute(
                 "insert into recommendations_new (id, ticker, payload) values (?, ?, ?)",
                 (migrated.id, migrated.ticker, self._dump(migrated)),
@@ -113,6 +120,33 @@ class MarketStore:
 
         connection.execute("drop table recommendations")
         connection.execute("alter table recommendations_new rename to recommendations")
+        return ticker_to_recommendation_id
+
+    @staticmethod
+    def _migrate_weekly_briefs_recommendation_ids(
+        connection: sqlite3.Connection, ticker_to_recommendation_id: dict[str, str]
+    ) -> None:
+        if not ticker_to_recommendation_id:
+            return
+
+        rows = connection.execute("select id, payload from weekly_briefs").fetchall()
+        for row in rows:
+            payload = json.loads(row["payload"])
+            recommendation_ids = payload.get("recommendation_ids", [])
+            if not isinstance(recommendation_ids, list):
+                continue
+
+            remapped_ids = [
+                ticker_to_recommendation_id.get(rec_id, rec_id) for rec_id in recommendation_ids
+            ]
+            if remapped_ids == recommendation_ids:
+                continue
+
+            payload["recommendation_ids"] = remapped_ids
+            connection.execute(
+                "update weekly_briefs set payload = ? where id = ?",
+                (json.dumps(payload), row["id"]),
+            )
 
     def save_holdings(self, holdings: list[Holding]) -> None:
         with self.connect() as connection:
