@@ -53,3 +53,15 @@
 - Verification in this pass:
   - `pytest tests/test_scoring.py -v` → `8 passed`
   - `pytest tests -v` → `31 passed`
+
+## Fixup Pass: Action-Aligned Evidence Narrative And Holding-Tag Cap Classification
+
+- Prevented evidence wording from hardcoding WATCH:
+  - Introduced action-aware narrative text in `recommend_action(...)` so thin-evidence language matches the chosen action (`WATCH`, `TRIM`, `SELL`, `AVOID`, etc.) and never says “recommending WATCH” for non-watch actions.
+- Updated cap classification inputs in `recommend_action(...)` to use `set(candidate.themes) | set(holding.tags if holding else [])`, ensuring speculative holdings can still hit the 8% cap when candidate themes are sparse.
+- Added/updated tests:
+  - `test_recommendation_trims_overweight_when_evidence_is_thin` now asserts trim wording references trim/guardrail and does not contain “recommending WATCH”.
+  - `test_recommendation_trims_speculative_overweight_using_holding_tags` verifies a speculative holding with empty candidate themes still trims to 8.0%.
+- Verification in this pass:
+  - `pytest tests/test_scoring.py -v` → `9 passed`
+  - `pytest tests -v` → `32 passed`

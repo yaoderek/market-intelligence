@@ -151,7 +151,33 @@ def test_recommendation_trims_overweight_when_evidence_is_thin() -> None:
     assert recommendation.action == Action.TRIM
     assert recommendation.target_weight == 8.0
     assert "trim" in recommendation.staged_entry_plan.lower()
+    assert "recommending watch" not in recommendation.main_reason.lower()
+    assert "trim" in recommendation.main_reason.lower()
+    assert "guardrail" in recommendation.main_reason.lower()
     assert recommendation.current_weight == 12.0
+
+
+def test_recommendation_trims_speculative_overweight_using_holding_tags() -> None:
+    holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
+    source_items, candidates = collect_sources(holdings)
+    serv = next(holding for holding in holdings if holding.ticker == "SERV")
+    candidate = next(item for item in candidates if item.ticker == "SERV").model_copy(
+        update={"source_item_ids": [], "themes": []},
+    )
+    thin_overweight_holding = serv.model_copy(update={"portfolio_weight": 12.0})
+    score = score_candidate(candidate, thin_overweight_holding, source_items)
+
+    recommendation = recommend_action(
+        candidate,
+        thin_overweight_holding,
+        score,
+        source_items,
+        default_capital_plan(),
+        "review-serv-overweight-holding-tags",
+    )
+
+    assert recommendation.action == Action.TRIM
+    assert recommendation.target_weight == 8.0
 
 
 def test_recommendation_does_not_sell_non_held_poor_candidate() -> None:

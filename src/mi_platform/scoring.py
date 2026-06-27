@@ -24,6 +24,47 @@ SOURCE_QUALITY_WARNING_THRESHOLD = 40
 MISSING_PENALTY_WARNING_THRESHOLD = 30
 
 
+def _evidence_statement(
+    action: Action,
+    evidence_is_thin: bool,
+    evidence_count: int,
+) -> tuple[str, str]:
+    if not evidence_is_thin:
+        return (
+            "Evidence is sufficient for active sizing.",
+            "Execution risk remains.",
+        )
+
+    coverage = (
+        f"Evidence coverage is only {evidence_count} source(s), below the "
+        f"{EVIDENCE_SOURCE_THRESHOLD}-source minimum."
+    )
+    if action is Action.WATCH:
+        return (
+            "Evidence is insufficient; this recommendation stays watch-only until more sources are available.",
+            f"{coverage} Evidence remains thin; no position changes until confidence improves.",
+        )
+    if action is Action.TRIM:
+        return (
+            "Evidence is thin, so this trims only to the guardrail instead of adding.",
+            f"{coverage} Evidence is thin; trimming to the guardrail is the safer move.",
+        )
+    if action is Action.AVOID:
+        return (
+            "Evidence is thin and the score case is weak; avoid adding a new position.",
+            f"{coverage} Avoiding new risk until evidence and score improve.",
+        )
+    if action is Action.SELL:
+        return (
+            "Evidence is thin and score quality is poor; de-risking remains warranted.",
+            f"{coverage} Thin evidence does not change the need to reduce exposure.",
+        )
+    return (
+        "Evidence is thin, so additional corroboration is needed before increasing allocation.",
+        coverage,
+    )
+
+
 def _clamp(value: float, low: int = 0, high: int = 100) -> int:
     return int(max(low, min(high, round(value))))
 
@@ -117,12 +158,13 @@ def recommend_action(
     has_holding = holding is not None
     relevant_sources = _sources_for(candidate, sources)
     evidence_lines = _evidence_lines(candidate, sources)
+    holding_tags = set(holding.tags) if holding else set()
     evidence_is_thin = (
         len(relevant_sources) < EVIDENCE_SOURCE_THRESHOLD
         or score.source_quality < SOURCE_QUALITY_WARNING_THRESHOLD
         or score.missing_evidence_penalty > MISSING_PENALTY_WARNING_THRESHOLD
     )
-    tags = set(candidate.themes)
+    tags = set(candidate.themes) | holding_tags
     cap = (
         capital_plan.max_speculative_position_weight
         if tags & SPECULATIVE_TAGS
@@ -189,21 +231,12 @@ def recommend_action(
     )[:2]
     weak_points = ", ".join(f"{label}={value}/100" for label, value in weak_scores)
     weakest_dimension, weakest_value = weak_scores[0]
-
-    evidence_statement = (
-        "Evidence is sufficient for active sizing."
-        if not evidence_is_thin
-        else "Evidence is insufficient; recommending WATCH until more sources are available."
-    )
-    evidence_context = (
-        f"Evidence coverage is only {evidence_count} source(s), below the "
-        f"{EVIDENCE_SOURCE_THRESHOLD}-source minimum."
-        if evidence_is_thin
-        else "Evidence coverage is adequate for this action."
+    evidence_statement, counter_tail = _evidence_statement(
+        action, evidence_is_thin, evidence_count
     )
     counter = (
         f"Primary weakness is {weakest_dimension.replace('_', ' ')} at {weakest_value}; "
-        f"other pressure points: {weak_points}. {evidence_context}"
+        f"other pressure points: {weak_points}. {counter_tail}"
     )
 
     return Recommendation(
@@ -225,7 +258,6 @@ def recommend_action(
         ),
         best_counterargument=(
             f"{counter} "
-            f"{('Evidence still thin.' if evidence_is_thin else 'Execution risk remains.') }"
         ).strip(),
         catalyst_window="3-12 months, with 2-8 week entry timing review.",
         source_item_ids=[item.id for item in relevant_sources[:3]],
