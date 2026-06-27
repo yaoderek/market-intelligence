@@ -664,7 +664,7 @@ def test_portfolio_snapshot_totals_known_values() -> None:
     snapshot = portfolio_snapshot(holdings)
 
     assert snapshot.holding_count == 26
-    assert snapshot.known_current_value > 15000
+    assert snapshot.known_current_value == 13073.27
     assert snapshot.largest_holding is not None
     assert snapshot.largest_holding.ticker == "MRVL"
 ```

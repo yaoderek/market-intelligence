@@ -9,3 +9,7 @@
 - Self-review: code matches brief signatures/types and imports `CapitalPlan`, `Holding`, and `PortfolioSnapshot` from `mi_platform.models`; no extra behavior was introduced.
 - Concern: the seed dataset values in the brief sum to ~`13073.27`, so the final threshold check is inconsistent with the provided exact objects and current `portfolio_snapshot` implementation. 
 - Suggested remediation for green tests: either increase one/some `current_value` entries in seed data or relax the threshold in the snapshot assertion.
+- Update applied: aligned Task 3 assertions to exact snapshot total.
+- Root cause confirmed by controller: `portfolio_snapshot()` is holdings-only and valid seeded totals equal `13073.27`.
+- Fix: changed `snapshot.known_current_value > 15000` to `snapshot.known_current_value == 13073.27` in `tests/test_portfolio.py`, `.superpowers/sdd/task-3-brief.md`, and `docs/superpowers/plans/2026-06-26-market-intelligence-dashboard-implementation.md`.
+- Verification after fix: `pytest tests/test_portfolio.py -v` now passes 3/3 in `.venv311`.
