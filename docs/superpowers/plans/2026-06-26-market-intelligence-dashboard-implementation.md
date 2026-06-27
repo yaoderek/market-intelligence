@@ -292,8 +292,12 @@ from mi_platform.models import (
     Action,
     CandidateIdea,
     CandidateOrigin,
+    BriefStatus,
+    CapitalPlan,
+    PortfolioSnapshot,
     Holding,
     Recommendation,
+    WeeklyBrief,
 )
 
 
@@ -327,6 +331,7 @@ def test_recommendation_requires_supported_action() -> None:
         staged_entry_plan="Buy half now and half after earnings volatility settles.",
         main_reason="High-quality AI infrastructure compounder.",
         main_risk="Valuation leaves little room for execution errors.",
+        best_counterargument="Execution risk remains elevated while multiples stay rich.",
         catalyst_window="3-12 months",
         source_item_ids=["source-1"],
         committee_review_id="review-1",
@@ -334,6 +339,43 @@ def test_recommendation_requires_supported_action() -> None:
 
     assert recommendation.action is Action.ADD
     assert recommendation.conviction == 82
+    assert (
+        recommendation.best_counterargument
+        == "Execution risk remains elevated while multiples stay rich."
+    )
+
+
+def test_portfolio_and_weekly_brief_use_strict_snapshots() -> None:
+    snapshot = PortfolioSnapshot(
+        holding_count=2,
+        known_current_value=999.99,
+        largest_holding=Holding(
+            ticker="MRVL",
+            company_name="Marvell",
+            asset_type="stock",
+            shares=10,
+        ),
+        tickers=["NVDA", "MRVL"],
+    )
+    brief = WeeklyBrief(
+        id="brief-1",
+        portfolio_snapshot=snapshot,
+        capital_plan_snapshot=CapitalPlan(
+            cash_available=100.0,
+            incoming_capital=200.0,
+            deployable_total=300.0,
+            reserved_cash=0.0,
+        ),
+        source_item_ids=["source-1"],
+        candidate_ids=["NVDA"],
+        committee_review_ids=[],
+        recommendation_ids=[],
+        summary="Test brief status checks.",
+        status=BriefStatus.COMPLETE,
+    )
+
+    assert brief.status is BriefStatus.COMPLETE
+    assert brief.portfolio_snapshot.tickers == ["NVDA", "MRVL"]
 
 
 def test_candidate_origin_is_explicit() -> None:
@@ -366,7 +408,6 @@ Create `src/mi_platform/models.py`:
 ```python
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -400,6 +441,12 @@ class SourceType(StrEnum):
     PRODUCT = "product"
     IPO = "ipo"
     MANUAL = "manual"
+
+
+class BriefStatus(StrEnum):
+    COMPLETE = "complete"
+    EMPTY = "empty"
+    ERROR = "error"
 
 
 class Holding(BaseModel):
@@ -526,9 +573,19 @@ class Recommendation(BaseModel):
     staged_entry_plan: str
     main_reason: str
     main_risk: str
+    best_counterargument: str
     catalyst_window: str
     source_item_ids: list[str] = Field(default_factory=list)
     committee_review_id: str
+
+
+class PortfolioSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    holding_count: int
+    known_current_value: float
+    largest_holding: Holding | None
+    tickers: list[str] = Field(default_factory=list)
 
 
 class WeeklyBrief(BaseModel):
@@ -536,14 +593,14 @@ class WeeklyBrief(BaseModel):
 
     id: str
     generated_at: datetime = Field(default_factory=now_utc)
-    portfolio_snapshot: dict[str, Any]
-    capital_plan_snapshot: dict[str, Any]
+    portfolio_snapshot: PortfolioSnapshot
+    capital_plan_snapshot: CapitalPlan
     source_item_ids: list[str] = Field(default_factory=list)
     candidate_ids: list[str] = Field(default_factory=list)
     committee_review_ids: list[str] = Field(default_factory=list)
     recommendation_ids: list[str] = Field(default_factory=list)
     summary: str
-    status: str
+    status: BriefStatus
 ```
 
 - [ ] **Step 4: Run tests**
@@ -570,7 +627,7 @@ git commit -m "feat: add market intelligence domain models"
 
 **Interfaces:**
 - Consumes: `Holding`, `CapitalPlan`.
-- Produces: `load_seed_holdings(path: Path) -> list[Holding]`, `default_capital_plan() -> CapitalPlan`, `portfolio_snapshot(holdings: list[Holding]) -> dict`.
+- Produces: `load_seed_holdings(path: Path) -> list[Holding]`, `default_capital_plan() -> CapitalPlan`, `portfolio_snapshot(holdings: list[Holding]) -> PortfolioSnapshot`.
 
 - [ ] **Step 1: Write the failing portfolio tests**
 
@@ -606,9 +663,10 @@ def test_portfolio_snapshot_totals_known_values() -> None:
     holdings = load_seed_holdings(Path("data/portfolio_seed.json"))
     snapshot = portfolio_snapshot(holdings)
 
-    assert snapshot["holding_count"] == 26
-    assert snapshot["known_current_value"] > 15000
-    assert snapshot["largest_holding"]["ticker"] == "MRVL"
+    assert snapshot.holding_count == 26
+    assert snapshot.known_current_value > 15000
+    assert snapshot.largest_holding is not None
+    assert snapshot.largest_holding.ticker == "MRVL"
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -657,10 +715,7 @@ Create `src/mi_platform/portfolio.py`:
 ```python
 import json
 from pathlib import Path
-from typing import Any
-
-from mi_platform.models import CapitalPlan, Holding
-
+from mi_platform.models import CapitalPlan, Holding, PortfolioSnapshot
 
 def load_seed_holdings(path: Path) -> list[Holding]:
     payload = json.loads(path.read_text())
@@ -680,16 +735,16 @@ def default_capital_plan() -> CapitalPlan:
     )
 
 
-def portfolio_snapshot(holdings: list[Holding]) -> dict[str, Any]:
+def portfolio_snapshot(holdings: list[Holding]) -> PortfolioSnapshot:
     known_holdings = [holding for holding in holdings if holding.current_value is not None]
     known_current_value = round(sum(holding.current_value or 0 for holding in known_holdings), 2)
     largest = max(known_holdings, key=lambda holding: holding.current_value or 0)
-    return {
-        "holding_count": len(holdings),
-        "known_current_value": known_current_value,
-        "largest_holding": largest.model_dump(mode="json"),
-        "tickers": [holding.ticker for holding in holdings],
-    }
+    return PortfolioSnapshot(
+        holding_count=len(holdings),
+        known_current_value=known_current_value,
+        largest_holding=largest,
+        tickers=[holding.ticker for holding in holdings],
+    )
 ```
 
 - [ ] **Step 4: Run tests**
@@ -724,7 +779,17 @@ Create `tests/test_store.py`:
 ```python
 from pathlib import Path
 
-from mi_platform.models import Action, Recommendation, SourceItem, SourceType, WeeklyBrief
+from mi_platform.models import (
+    Action,
+    BriefStatus,
+    Holding,
+    PortfolioSnapshot,
+    Recommendation,
+    SourceItem,
+    SourceType,
+    WeeklyBrief,
+    CapitalPlan,
+)
 from mi_platform.portfolio import load_seed_holdings
 from mi_platform.store import MarketStore
 
@@ -764,20 +829,37 @@ def test_store_round_trips_brief(tmp_path: Path) -> None:
         staged_entry_plan="Buy in two equal tranches.",
         main_reason="Strong AI infrastructure fit.",
         main_risk="Valuation risk.",
+        best_counterargument="Execution still uncertain.",
         catalyst_window="3-12 months",
         source_item_ids=["source-1"],
         committee_review_id="review-1",
     )
     brief = WeeklyBrief(
         id="brief-1",
-        portfolio_snapshot={"holding_count": 1},
-        capital_plan_snapshot={"deployable_total": 23006.53},
+        portfolio_snapshot=PortfolioSnapshot(
+            holding_count=1,
+            known_current_value=866.38,
+            largest_holding=Holding(
+                ticker="NVDA",
+                company_name="Nvidia",
+                asset_type="stock",
+                current_value=866.38,
+                shares=4.5,
+            ),
+            tickers=["NVDA"],
+        ),
+        capital_plan_snapshot=CapitalPlan(
+            cash_available=100.0,
+            incoming_capital=200.0,
+            deployable_total=300.0,
+            reserved_cash=0.0,
+        ),
         source_item_ids=["source-1"],
         candidate_ids=["NVDA"],
         committee_review_ids=["review-1"],
         recommendation_ids=["NVDA"],
         summary="Test brief.",
-        status="complete",
+        status=BriefStatus.COMPLETE,
     )
 
     store.save_sources([source])
@@ -1518,6 +1600,7 @@ from mi_platform.briefs import BriefGenerator
 from mi_platform.committee import DeterministicCommitteeClient
 from mi_platform.portfolio import default_capital_plan, load_seed_holdings
 from mi_platform.store import MarketStore
+from mi_platform.models import BriefStatus
 
 
 def test_generate_brief_persists_artifacts(tmp_path: Path) -> None:
@@ -1532,7 +1615,7 @@ def test_generate_brief_persists_artifacts(tmp_path: Path) -> None:
 
     brief = generator.generate()
 
-    assert brief.status == "complete"
+    assert brief.status == BriefStatus.COMPLETE
     assert brief.recommendation_ids
     assert store.latest_weekly_brief().id == brief.id
     assert store.list_sources()
@@ -1554,7 +1637,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from mi_platform.committee import CommitteeClient
-from mi_platform.models import CapitalPlan, Holding, WeeklyBrief
+from mi_platform.models import BriefStatus, CapitalPlan, Holding, WeeklyBrief
 from mi_platform.portfolio import portfolio_snapshot
 from mi_platform.scoring import recommend_action, score_candidate
 from mi_platform.sources import collect_sources
@@ -1595,7 +1678,7 @@ class BriefGenerator:
         brief = WeeklyBrief(
             id=f"brief-{uuid4().hex[:12]}",
             portfolio_snapshot=portfolio_snapshot(self.holdings),
-            capital_plan_snapshot=self.capital_plan.model_dump(mode="json"),
+            capital_plan_snapshot=self.capital_plan,
             source_item_ids=[source.id for source in sources],
             candidate_ids=[candidate.id for candidate in candidates],
             committee_review_ids=[review.id for review in reviews],
@@ -1604,7 +1687,7 @@ class BriefGenerator:
                 f"Generated {len(recommendations)} recommendations across "
                 f"{len(self.holdings)} holdings. Action mix: {action_counts}."
             ),
-            status="complete",
+            status=BriefStatus.COMPLETE,
         )
         self.store.save_weekly_brief(brief)
         return brief
@@ -1647,6 +1730,7 @@ from fastapi.testclient import TestClient
 
 from mi_platform.api import create_app
 from mi_platform.config import Settings
+from mi_platform.models import BriefStatus
 
 
 def test_api_generates_and_returns_latest_brief(tmp_path: Path) -> None:
@@ -1657,7 +1741,7 @@ def test_api_generates_and_returns_latest_brief(tmp_path: Path) -> None:
     response = client.post("/api/briefs/generate")
     assert response.status_code == 200
     generated = response.json()
-    assert generated["status"] == "complete"
+    assert generated["status"] == BriefStatus.COMPLETE.value
 
     latest = client.get("/api/briefs/latest")
     assert latest.status_code == 200

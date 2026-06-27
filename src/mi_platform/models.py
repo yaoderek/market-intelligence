@@ -1,7 +1,5 @@
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -34,6 +32,12 @@ class SourceType(StrEnum):
     PRODUCT = "product"
     IPO = "ipo"
     MANUAL = "manual"
+
+
+class BriefStatus(StrEnum):
+    COMPLETE = "complete"
+    EMPTY = "empty"
+    ERROR = "error"
 
 
 class Holding(BaseModel):
@@ -160,9 +164,19 @@ class Recommendation(BaseModel):
     staged_entry_plan: str
     main_reason: str
     main_risk: str
+    best_counterargument: str
     catalyst_window: str
     source_item_ids: list[str] = Field(default_factory=list)
     committee_review_id: str
+
+
+class PortfolioSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    holding_count: int
+    known_current_value: float
+    largest_holding: Holding | None
+    tickers: list[str] = Field(default_factory=list)
 
 
 class WeeklyBrief(BaseModel):
@@ -170,11 +184,11 @@ class WeeklyBrief(BaseModel):
 
     id: str
     generated_at: datetime = Field(default_factory=now_utc)
-    portfolio_snapshot: dict[str, Any]
-    capital_plan_snapshot: dict[str, Any]
+    portfolio_snapshot: PortfolioSnapshot
+    capital_plan_snapshot: CapitalPlan
     source_item_ids: list[str] = Field(default_factory=list)
     candidate_ids: list[str] = Field(default_factory=list)
     committee_review_ids: list[str] = Field(default_factory=list)
     recommendation_ids: list[str] = Field(default_factory=list)
     summary: str
-    status: str
+    status: BriefStatus
