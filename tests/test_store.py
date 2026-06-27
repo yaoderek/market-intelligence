@@ -505,3 +505,38 @@ def test_list_holdings_preserves_save_order(tmp_path: Path) -> None:
     )
 
     assert [holding.ticker for holding in store.list_holdings()] == ["MRVL", "NVDA"]
+
+
+def test_save_holdings_replaces_existing_snapshot(tmp_path: Path) -> None:
+    store = MarketStore(tmp_path / "test.db")
+    store.initialize()
+
+    store.save_holdings(
+        [
+            Holding(
+                ticker="MRVL",
+                company_name="Marvell",
+                asset_type="stock",
+                shares=10,
+            ),
+            Holding(
+                ticker="NVDA",
+                company_name="Nvidia",
+                asset_type="stock",
+                shares=4,
+            ),
+        ]
+    )
+
+    store.save_holdings(
+        [
+            Holding(
+                ticker="AAPL",
+                company_name="Apple",
+                asset_type="stock",
+                shares=5,
+            )
+        ]
+    )
+
+    assert [holding.ticker for holding in store.list_holdings()] == ["AAPL"]

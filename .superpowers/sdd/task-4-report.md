@@ -119,3 +119,16 @@
 - Re-verified:
   - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `9 passed`.
   - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `13 passed`.
+
+## Follow-up fix (holdings snapshot replacement)
+
+- Updated `src/mi_platform/store.py` `save_holdings()` to replace the whole holdings snapshot on each call:
+  - deletes all rows from `holdings` before inserting the provided list.
+  - writes `sort_order` based on input sequence when inserting.
+  - supports empty input by clearing all holdings.
+- Added regression test `test_save_holdings_replaces_existing_snapshot`:
+  - saves `[MRVL, NVDA]`, then saves `[AAPL]`,
+  - verifies `list_holdings()` returns only `["AAPL"]`.
+- Re-verified:
+  - `source .venv311/bin/activate && pytest tests/test_store.py -v` → `10 passed`.
+  - `source .venv311/bin/activate && pytest tests/test_models.py tests/test_store.py -v` → `14 passed`.

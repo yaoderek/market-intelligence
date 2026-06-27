@@ -212,10 +212,13 @@ class MarketStore:
 
     def save_holdings(self, holdings: list[Holding]) -> None:
         with self.connect() as connection:
+            connection.execute("delete from holdings")
             values = [
                 (item.ticker, self._dump(item), item.updated_at.isoformat(), sort_order)
                 for sort_order, item in enumerate(holdings)
             ]
+            if not values:
+                return
             connection.executemany(
                 "insert or replace into holdings (ticker, payload, updated_at, sort_order) values (?, ?, ?, ?)",
                 values,
